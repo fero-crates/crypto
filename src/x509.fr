@@ -1,4 +1,4 @@
-//! X.509 certificates (RFC 5280), as Go's `crypto/x509`.
+//! X.509 certificates (RFC 5280).
 //!
 //! This module parses certificates
 //! ([`crate::x509::Certificate::from_der`],
@@ -8,9 +8,8 @@
 //! and a key usage ([`crate::x509::Certificate::verify`]). It is what
 //! [`std::tls`] checks servers' (and clients') certificates with.
 //!
-//! The API follows Go's: Go's fields are methods here, times are seconds
-//! since the Unix epoch, and the errors' messages are Go's (checked against
-//! Go 1.26 on 40 chains).
+//! Certificate fields are exposed as methods, and timestamps are
+//! represented as seconds since the Unix epoch.
 //!
 //! # Examples
 //!
@@ -114,20 +113,25 @@
 //! `/system/etc/security/cacerts` (`SSL_CERT_DIR`, colon-separated, instead).
 //! See [`crate::x509::system_cert_pool`].
 
-use std::{collections::{HashMap, HashSet}, fmt::{self, Display, Formatter}, net::{IpAddr, Ipv4Addr, Ipv6Addr}, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::{self, Display, Formatter},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::LazyLock,
+};
+
 use crate::{
-        Digest,
-        der::{self, Reader},
-        ed25519, p256, p384,
-        rsa::{Pkcs1v15Sign, Pss, RsaPublicKey},
-        sha2::{Sha256, Sha384, Sha512},
-    };
+    Digest,
+    der::{self, Reader},
+    ed25519, p256, p384,
+    rsa::{Pkcs1v15Sign, Pss, RsaPublicKey},
+    sha2::{Sha256, Sha384, Sha512},
+};
 
 /// Why a certificate could not be parsed or verified.
 ///
-/// Go's error types (`CertificateInvalidError`, `HostnameError`,
-/// `UnknownAuthorityError`, ...) are variants here, and their
-/// [`Display`] text is Go's message.
+/// Each variant represents a specific parsing or verification failure, with
+/// a human-readable [`Display`] message.
 ///
 /// # Examples
 ///
@@ -258,10 +262,10 @@ fn bad(what: &str) -> Error {
     Error::Parse(what.to_string())
 }
 
-/// How a certificate is signed (Go's `SignatureAlgorithm`).
+/// How a certificate is signed.
 ///
-/// [`Display`] gives Go's names ("SHA256-RSA", "ECDSA-SHA256", ...).
-/// Signatures with SHA-1 are refused as insecure
+/// [`Display`] formats standard algorithm names (`"SHA256-RSA"`,
+/// `"ECDSA-SHA256"`, ...). Signatures with SHA-1 are refused as insecure
 /// ([`Error::InsecureAlgorithm`]).
 ///
 /// # Examples
@@ -365,8 +369,8 @@ enum KeyAlg {
     Other(String),
 }
 
-/// An extended key usage (Go's `ExtKeyUsage`): what a certificate's key
-/// may be used for, beyond the [`KEY_USAGE_DIGITAL_SIGNATURE`]-style bits.
+/// An extended key usage: what a certificate's key may be used for, beyond
+/// the [`KEY_USAGE_DIGITAL_SIGNATURE`]-style bits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ExtKeyUsage {
     /// Any usage.
@@ -383,18 +387,16 @@ pub enum ExtKeyUsage {
     TimeStamping,
     /// Signing OCSP responses.
     OcspSigning,
-    /// Microsoft's Server Gated Crypto (accepted as server authentication,
-    /// as Go does).
+    /// Microsoft's Server Gated Crypto (accepted as server authentication).
     MicrosoftServerGatedCrypto,
-    /// Netscape's Server Gated Crypto (accepted as server authentication,
-    /// as Go does).
+    /// Netscape's Server Gated Crypto (accepted as server authentication).
     NetscapeServerGatedCrypto,
     /// Another, by OID.
     Other(String),
 }
 
-/// Key usage bits (Go's KeyUsage): `key_usage()` is their union, 0 when
-/// the certificate does not restrict them.
+/// Key usage bits: `key_usage()` returns their union, or `0` when the
+/// certificate does not restrict them.
 pub const KEY_USAGE_DIGITAL_SIGNATURE: u16 = 1;
 /// The key usage bit for content commitment (non-repudiation).
 pub const KEY_USAGE_CONTENT_COMMITMENT: u16 = 2;
@@ -539,8 +541,7 @@ impl Display for Name {
     }
 }
 
-/// A parsed X.509 certificate (Go's `Certificate`, with its fields as
-/// methods).
+/// A parsed X.509 certificate, with its fields exposed as methods.
 ///
 /// # Examples
 ///
@@ -910,12 +911,12 @@ impl Certificate {
         Err(hostname_error(self, host))
     }
 
-    /// Verifies the certificate as Go's Certificate.Verify: builds every
-    /// chain from it through opts.intermediates to one of opts.roots (the
-    /// system's when None), checking validity periods, CA and path length
-    /// constraints, name constraints and signatures; checks opts.dns_name
-    /// (if any) against it; keeps the chains that allow opts.key_usages.
-    /// Each chain starts with this certificate and ends with a root.
+    /// Verifies the certificate: builds every valid chain from it through
+    /// `opts.intermediates` to one of `opts.roots` (the system's roots when
+    /// `None`), checking validity periods, CA and path length constraints,
+    /// name constraints, and signatures; checks `opts.dns_name` (if any)
+    /// against it; and keeps the chains that allow `opts.key_usages`. Each
+    /// chain starts with this certificate and ends with a root.
     pub fn verify(&self, opts: &VerifyOptions) -> Result<Vec<Vec<Certificate>>, Error> {
         // As Go: on macOS and Windows the system's roots are the
         // platform's verifier (with a system pool that has certificates
@@ -1120,14 +1121,10 @@ pub fn parse_pkcs8_private_key(der_bytes: &[u8]) -> Result<PrivateKey, Error> {
 }
 
 /// A PKCS#1 RSAPrivateKey.
-pub fn parse_pkcs1_private_key(
-    der_bytes: &[u8],
-) -> Result<crate::rsa::RsaPrivateKey, Error> {
-    crate::rsa::RsaPrivateKey::from_pkcs1_der(der_bytes).map_err(
-        |e: crate::rsa::Error| -> Error {
-            Error::Parse(format!("invalid RSA private key: {}", e))
-        },
-    )
+pub fn parse_pkcs1_private_key(der_bytes: &[u8]) -> Result<crate::rsa::RsaPrivateKey, Error> {
+    crate::rsa::RsaPrivateKey::from_pkcs1_der(der_bytes).map_err(|e: crate::rsa::Error| -> Error {
+        Error::Parse(format!("invalid RSA private key: {}", e))
+    })
 }
 
 /// A SEC 1 ECPrivateKey (with its curve).
@@ -1152,21 +1149,19 @@ fn ec_key(der_bytes: &[u8], curve: &str) -> Result<PrivateKey, Error> {
     }
     if c == "1.2.840.10045.3.1.7" {
         return Ok(PrivateKey::P256(
-            p256::ecdsa::SigningKey::from_bytes(d).map_err(
-                |_e: crate::ec::Error| -> Error { key_err("invalid P-256 private key") },
-            )?,
+            p256::ecdsa::SigningKey::from_bytes(d).map_err(|_e: crate::ec::Error| -> Error {
+                key_err("invalid P-256 private key")
+            })?,
         ));
     }
     if c == "1.3.132.0.34" {
         return Ok(PrivateKey::P384(
-            p384::ecdsa::SigningKey::from_bytes(d).map_err(
-                |_e: crate::ec::Error| -> Error { key_err("invalid P-384 private key") },
-            )?,
+            p384::ecdsa::SigningKey::from_bytes(d).map_err(|_e: crate::ec::Error| -> Error {
+                key_err("invalid P-384 private key")
+            })?,
         ));
     }
-    Err(Error::Parse(
-        format!("unsupported elliptic curve {}", c),
-    ))
+    Err(Error::Parse(format!("unsupported elliptic curve {}", c)))
 }
 
 /// The key of the first "PRIVATE KEY" (PKCS#8), "RSA PRIVATE KEY"
@@ -1945,7 +1940,7 @@ fn match_hostnames(pattern: &str, host: &str) -> bool {
 
 // --- Chains ------------------------------------------------------------------
 
-/// What `Certificate::verify` checks against (Go's VerifyOptions).
+/// Parameters that `Certificate::verify` checks against.
 #[derive(Clone, Default)]
 pub struct VerifyOptions {
     /// The host the leaf must be for (none: not checked).
@@ -2331,8 +2326,8 @@ impl<'a> Builder<'a> {
 
 // --- Pools -------------------------------------------------------------------
 
-/// A set of certificates (Go's `CertPool`): trusted roots, or
-/// intermediates to build chains with.
+/// A set of certificates: trusted roots, or intermediates to build chains
+/// with.
 ///
 /// # Examples
 ///

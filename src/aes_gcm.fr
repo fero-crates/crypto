@@ -4,11 +4,11 @@
 //! [`Aes256Gcm`](crate::aes_gcm::Aes256Gcm), 12-byte nonces and 16-byte
 //! tags, used through [`crate::aead`]'s traits.
 //!
-//! With the CPU's AES and carry-less multiplication instructions, the
-//! counter mode and GHASH run in assembly (aes_gcm_arm64.s,
-//! aes_gcm_amd64.s; in one pass, eight blocks at a time, as Go's);
-//! otherwise in software, constant-time (GHASH as BearSSL's ctmul64:
-//! carry-less products from integer multiplications, no table lookups).
+//! With the CPU's AES and carry-less multiplication instructions, counter
+//! mode and GHASH run in assembly (aes_gcm_arm64.s, aes_gcm_amd64.s; in
+//! one pass, eight blocks at a time); otherwise they run in constant-time
+//! software (using carry-less products from integer multiplications with
+//! no table lookups).
 //!
 //! # Security
 //!
@@ -21,9 +21,9 @@
 //!
 //! ```
 //! use crypto::{
-//!         aead::{Aead, KeyInit},
-//!         aes_gcm::Aes128Gcm,
-//!     };
+//!     aead::{Aead, KeyInit},
+//!     aes_gcm::Aes128Gcm,
+//! };
 //! use hex;
 //!
 //! let cipher = Aes128Gcm::new_from_slice(&[0u8; 16]).unwrap();
@@ -33,13 +33,17 @@
 //! assert_eq!(cipher.decrypt(&[0u8; 12], ct.as_slice()).unwrap(), vec![0u8; 16]);
 //! ```
 
+use std::{
+    result::Result::{self, Err, Ok},
+    vec::Vec,
+};
+
 use super::{be64, put_be64};
-use std::{result::Result::{self, Err, Ok}, vec::Vec};
 use crate::{
-        aead::{AeadInPlace, Error, InvalidLength, KeyInit},
-        aes::Key,
-        subtle::constant_time_eq,
-    };
+    aead::{AeadInPlace, Error, InvalidLength, KeyInit},
+    aes::Key,
+    subtle::constant_time_eq,
+};
 
 // hp: H, H^2, ..., H^8 (arm64 takes eight blocks at a time; amd64 reads
 // H only).

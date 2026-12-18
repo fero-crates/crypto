@@ -1,9 +1,10 @@
 //! The NIST prime curves y^2 = x^3 - 3x + b (P-256, P-384), for
-//! crypto::p256 and crypto::p384: the point arithmetic is each curve's
-//! generated module (crypto::nistec_p256, nistec_p384: fixed-size field
-//! elements, complete addition formulas, constant-time windows and a table
-//! of the generator's multiples, as Go's nistec); here are the scalars
-//! (through crypto::nat, modulo the group's order) and ECDSA.
+//! `crypto::p256` and `crypto::p384`: point arithmetic is provided by each
+//! curve's generated module (`crypto::nistec_p256`, `crypto::nistec_p384`:
+//! fixed-size field elements, complete addition formulas, constant-time
+//! windows, and a table of the generator's multiples); this module
+//! provides scalars (through `crypto::nat`, modulo the group order) and
+//! ECDSA.
 //!
 //! The types here are generic over the curve; use them through
 //! [`crate::p256`] and [`crate::p384`], whose `ecdsa` and
@@ -21,10 +22,15 @@
 //! assert!(public.verify(b"massage", &sig).is_err());
 //! ```
 
-use std::{fmt::{self, Display, Formatter}, marker::PhantomData};
-use crate::{nat::Modulus, nistec_p256, nistec_p384};
+use std::{
+    fmt::{self, Display, Formatter},
+    marker::PhantomData,
+};
+
 use hex;
 use rand::{RngCore, rngs::OsRng};
+
+use crate::{nat::Modulus, nistec_p256, nistec_p384};
 
 /// A point: its uncompressed SEC 1 encoding (validated).
 #[derive(Clone)]

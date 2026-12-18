@@ -26,12 +26,13 @@
 //! Constant-time: the field (mod 2^255 - 19) in five 51-bit limbs, the
 //! Montgomery ladder with masked swaps.
 
-use super::le64;
 use rand::{RngCore, rngs::OsRng};
+
+use super::le64;
 
 const MASK51: u64 = (1 << 51) - 1;
 
-/// sqrt(-1) = 2^((p-1)/4) (Go's sqrtM1).
+/// `sqrt(-1) = 2^((p - 1) / 4)`.
 const SQRT_M1: Fe = Fe {
     l: [
         1718705420411056,
@@ -401,7 +402,7 @@ impl Fe {
         ((d as u64).wrapping_sub(1) >> 63) & 1
     }
 
-    /// The low bit of the canonical encoding (Go's IsNegative).
+    /// The low bit of the canonical encoding.
     pub(crate) fn is_negative(&self) -> u64 {
         (self.to_bytes()[0] & 1) as u64
     }
@@ -416,7 +417,7 @@ impl Fe {
         r
     }
 
-    /// self^((p-5)/8) = self^(2^252 - 3) (Go's Pow22523 chain).
+    /// Computes `self^((p - 5) / 8) = self^(2^252 - 3)`.
     pub(crate) fn pow22523(&self) -> Fe {
         let x = self;
         let mut t0 = x.square();
@@ -443,8 +444,8 @@ impl Fe {
         t0.mul(x)
     }
 
-    /// The non-negative square root of u/v and 1 if it is a square, else
-    /// some element and 0 (Go's SqrtRatio).
+    /// Returns the non-negative square root of `u / v` and `1` if `u / v`
+    /// is a square, or another element and `0` otherwise.
     pub(crate) fn sqrt_ratio(u: &Fe, v: &Fe) -> (Fe, u64) {
         let v2 = v.square();
         let uv3 = u.mul(&v2.mul(v));

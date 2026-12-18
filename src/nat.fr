@@ -1,11 +1,11 @@
 //! Arithmetic modulo an odd number (RSA's n, the NIST curves' p and n):
 //! numbers as little-endian 64-bit limbs, as many as the modulus has,
-//! multiplied in Montgomery form (as Go's bigmod: two passes of
-//! z += x * y per limb, the whole multiplication and the table lookups in
-//! assembly on arm64 and amd64; elsewhere CIOS with u64::widening_mul,
-//! carries by comparison). Constant-time but
-//! for `pow`, whose exponent's bits decide the steps (exponents are public
-//! here: RSA's e, p - 2, n - 2).
+//! multiplied in Montgomery form (two passes of `z += x * y` per limb,
+//! with full multiplication and table lookups in assembly on arm64 and
+//! amd64; elsewhere CIOS with `u64::widening_mul` and carries by
+//! comparison). Operations are constant-time except for `pow`, whose
+//! exponent bits determine the steps (exponents are public here: RSA's
+//! `e`, `p - 2`, `n - 2`).
 //!
 //! # Examples
 //!

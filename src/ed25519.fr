@@ -22,19 +22,22 @@
 //!
 //! # Implementation
 //!
-//! As Go's crypto/ed25519: the field is crypto::x25519's (five 51-bit
-//! limbs), points in extended coordinates with the complete formulas
-//! (Hisil et al. 2008, a = -1) and Go's completed and projective forms
-//! between them, k * B on signed 4-bit digits over the generator's affine
-//! multiples (a table built on first use; constant-time lookups, in
-//! assembly on aarch64 and x86_64), verification's `[k](-A) + [S]B` with the
-//! doublings shared on width-5 and width-8 non-adjacent forms, the scalars
-//! mod L crypto::nat's. Verification is Go's: S below L, the sum encoded
-//! equal to R (non-canonical encodings of A and R accepted as Go does).
+//! The field uses `crypto::x25519` (five 51-bit limbs); points use
+//! extended coordinates with complete formulas (Hisil et al. 2008,
+//! `a = -1`) along with completed and projective intermediate forms;
+//! `k * B` uses signed 4-bit digits over the generator's affine multiples
+//! (a table built on first use with constant-time lookups, in assembly on
+//! aarch64 and x86_64); verification computes `[k](-A) + [S]B` with shared
+//! doublings on width-5 and width-8 non-adjacent forms; scalars mod `L`
+//! use `crypto::nat`. Verification checks that `S < L` and that the
+//! encoded sum equals `R` (non-canonical encodings of `A` and `R` are
+//! accepted).
 
 use std::{fmt, sync::LazyLock};
-use crate::{Digest, nat::Modulus, sha2::Sha512, x25519::Fe};
+
 use rand::RngCore;
+
+use crate::{Digest, nat::Modulus, sha2::Sha512, x25519::Fe};
 
 /// The length of a secret key (the seed) in bytes.
 pub const SECRET_KEY_LENGTH: usize = 32;
@@ -757,8 +760,7 @@ impl VerifyingKey {
         &self.b
     }
 
-    /// Checks that `sig` is this key's signature of `msg` (as Go's
-    /// `ed25519.Verify`).
+    /// Checks that `sig` is this key's signature of `msg`.
     ///
     /// # Errors
     ///

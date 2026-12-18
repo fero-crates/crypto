@@ -41,13 +41,15 @@
 //! decryption: TLS (1.2 with ECDHE, 1.3) does not use them.
 
 use std::fmt::{self, Display, Formatter};
-use crate::{
-        Digest,
-        der::{self, Reader},
-        nat::{self, Modulus},
-        subtle::constant_time_eq,
-    };
+
 use rand::{RngCore, rngs::OsRng};
+
+use crate::{
+    Digest,
+    der::{self, Reader},
+    nat::{self, Modulus},
+    subtle::constant_time_eq,
+};
 
 /// A bad key or a signature that does not verify (as the crate's
 /// `rsa::Error`, without detail for signatures).
@@ -616,7 +618,8 @@ impl Pss {
         }
     }
 
-    /// With a salt of any length (as Go's PSSSaltLengthAuto).
+    /// With a salt of any length (determined automatically during
+    /// verification).
     pub fn new_with_any_salt<D: Digest>() -> Pss {
         Pss {
             hash: digest_fn::<D>,

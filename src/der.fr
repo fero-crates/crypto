@@ -1,5 +1,4 @@
-//! Reading DER (X.690), for [`crate::x509`] and TLS, as Go's
-//! `cryptobyte`.
+//! Reading DER (X.690), for [`crate::x509`] and TLS.
 //!
 //! A [`Reader`](crate::der::Reader) is a cursor over the bytes
 //! whose reads take one element off the front. Every read returns `None`

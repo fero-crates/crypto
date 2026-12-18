@@ -8,9 +8,9 @@
 //! such as [`crate::aes_gcm`].
 //!
 //! With the CPU's AES instructions (arm64's crypto extension, x86's
-//! AES-NI; aes_arm64.s, aes_amd64.s) encryption runs on them; otherwise in
-//! software, with tables (as Go's generic code: lookups depend on the
-//! data). Decryption is in software (GCM and CTR only encrypt).
+//! AES-NI; aes_arm64.s, aes_amd64.s) encryption runs in hardware;
+//! otherwise it runs in software using lookup tables (table lookups depend
+//! on the data). Decryption runs in software (GCM and CTR only encrypt).
 //!
 //! # Examples
 //!
@@ -29,8 +29,14 @@
 //! assert_eq!(hex::encode(&block), "00112233445566778899aabbccddeeff");
 //! ```
 
+use std::{
+    clone::Clone,
+    result::Result::{self, Err, Ok},
+    sync::LazyLock,
+    vec::Vec,
+};
+
 use super::{be32, debug_on, put_be32};
-use std::{clone::Clone, result::Result::{self, Err, Ok}, sync::LazyLock, vec::Vec};
 use crate::aead::InvalidLength;
 
 const SBOX: [u8; 256] = [

@@ -5,9 +5,9 @@
 //! [`crate::aead`]'s traits; also the ChaCha20 and Poly1305
 //! primitives.
 //!
-//! Constant-time (additions, rotations and xors; Poly1305 in 64-bit limbs,
-//! as Go's); in assembly on arm64 (ChaCha20 four blocks at a time in NEON,
-//! as Go) and amd64 (a block at a time in SSE2).
+//! Constant-time (additions, rotations, and xors; Poly1305 in 64-bit
+//! limbs); in assembly on arm64 (ChaCha20 four blocks at a time in NEON)
+//! and amd64 (a block at a time in SSE2).
 //!
 //! # Security
 //!
@@ -44,12 +44,17 @@
 //! assert_eq!(pt, b"attack at dawn");
 //! ```
 
+use std::{
+    panic::assert,
+    result::Result::{self, Err, Ok},
+    vec::Vec,
+};
+
 use super::{le32, le64};
-use std::{panic::assert, result::Result::{self, Err, Ok}, vec::Vec};
 use crate::{
-        aead::{AeadInPlace, Error, InvalidLength, KeyInit},
-        subtle::constant_time_eq,
-    };
+    aead::{AeadInPlace, Error, InvalidLength, KeyInit},
+    subtle::constant_time_eq,
+};
 
 fn qr(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     s[a] = s[a].wrapping_add(s[b]);
@@ -269,9 +274,9 @@ pub fn poly1305(key: &[u8], msg: &[u8]) -> Vec<u8> {
     p.finish()
 }
 
-/// Poly1305 in 64-bit limbs, as Go's x/crypto/internal/poly1305
-/// (sum_generic.go): h < 2^130 in three limbs, r clamped (so the products
-/// leave room), the reduction by 2^130 = 5 partial until finish.
+/// Poly1305 in 64-bit limbs: `h < 2^130` in three limbs, `r` clamped (so
+/// the products leave room), and reduction by `2^130 = 5` deferred until
+/// `finish`.
 struct Poly1305 {
     r: [u64; 2],
     s: [u64; 2],
@@ -370,7 +375,7 @@ impl Poly1305 {
     }
 }
 
-/// h = (h + each block + hibit 2^128) r (Go's updateGeneric).
+/// Computes `h = (h + each block + hibit * 2^128) * r`.
 pub(crate) fn poly1305_generic(
     h: &mut [u64; 3],
     r: &[u64; 2],
