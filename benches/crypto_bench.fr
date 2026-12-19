@@ -1,0 +1,98 @@
+use std::bench::{Bencher, black_box};
+
+use crypto::{
+    aead::{Aead, KeyInit, Payload},
+    aes_gcm::Aes256Gcm,
+    chacha20poly1305::ChaCha20Poly1305,
+    hmac::{Hmac, Mac},
+    sha2::{Digest, Sha256, Sha512},
+};
+
+fn make_bytes(len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    let mut x: u32 = 0xCAFE_BABE;
+    for _ in 0..len {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        out.push((x >> 24) as u8);
+    }
+    out
+}
+
+#[bench]
+fn sha256_16k(b: &mut Bencher) {
+    let data = make_bytes(16 * 1024);
+    b.set_bytes(data.len() as u64);
+    b.iter(|| {
+        let digest = Sha256::digest(black_box(data.as_slice()));
+        black_box(digest[0])
+    });
+}
+
+#[bench]
+fn sha512_16k(b: &mut Bencher) {
+    let data = make_bytes(16 * 1024);
+    b.set_bytes(data.len() as u64);
+    b.iter(|| {
+        let digest = Sha512::digest(black_box(data.as_slice()));
+        black_box(digest[0])
+    });
+}
+
+#[bench]
+fn hmac_sha256_16k(b: &mut Bencher) {
+    let key = [0x3Au8; 32];
+    let data = make_bytes(16 * 1024);
+    b.set_bytes(data.len() as u64);
+    b.iter(|| {
+        let mut mac = Hmac::<Sha256>::new_from_slice(black_box(&key)).unwrap();
+        mac.update(black_box(data.as_slice()));
+        let tag = mac.finalize();
+        black_box(tag[0])
+    });
+}
+
+#[bench]
+fn aes256_gcm_encrypt_16k(b: &mut Bencher) {
+    let key = [0x11u8; 32];
+    let nonce = [0x22u8; 12];
+    let aad = b"fero-crypto-bench-v1";
+    let plaintext = make_bytes(16 * 1024);
+    let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+
+    b.set_bytes(plaintext.len() as u64);
+    b.iter(|| {
+        let ct = cipher
+            .encrypt(
+                black_box(&nonce),
+                Payload {
+                    msg: black_box(plaintext.as_slice()),
+                    aad,
+                },
+            )
+            .unwrap();
+        black_box(ct.len())
+    });
+}
+
+#[bench]
+fn chacha20poly1305_encrypt_16k(b: &mut Bencher) {
+    let key = [0x44u8; 32];
+    let nonce = [0x55u8; 12];
+    let aad = b"fero-crypto-bench-v1";
+    let plaintext = make_bytes(16 * 1024);
+    let cipher = ChaCha20Poly1305::new_from_slice(&key).unwrap();
+
+    b.set_bytes(plaintext.len() as u64);
+    b.iter(|| {
+        let ct = cipher
+            .encrypt(
+                black_box(&nonce),
+                Payload {
+                    msg: black_box(plaintext.as_slice()),
+                    aad,
+                },
+            )
+            .unwrap();
+        black_box(ct.len())
+    });
+}
