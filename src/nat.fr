@@ -250,7 +250,7 @@ impl Modulus {
     /// x (big-endian bytes) as limbs, if it is below the modulus.
     pub fn from_be(&self, be: &[u8]) -> Option<Vec<u64>> {
         let mut b = be;
-        while b.len() > 0 && b[0] == 0 {
+        while !b.is_empty() && b[0] == 0 {
             b = &b[1..];
         }
         if b.len() > 8 * self.m.len() {
@@ -287,7 +287,7 @@ impl Modulus {
             return None;
         }
         let mut b = be;
-        while b.len() > 0 && b[0] == 0 {
+        while !b.is_empty() && b[0] == 0 {
             b = &b[1..];
         }
         if b.len() > 16 * n {

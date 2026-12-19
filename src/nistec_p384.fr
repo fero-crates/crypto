@@ -99,7 +99,7 @@ fn fe_mul(a: &Fe, b: &Fe) -> Fe {
     let mut t4 = 0u64;
     let mut t5 = 0u64;
     let mut t6 = 0u64;
-    let mut t7 = 0u64;
+    let mut t7: u64;
     let mut c: u64;
     let bi = b[0];
     c = 0;
@@ -742,9 +742,9 @@ fn base_table() -> Vec<Affine> {
     let mut g = generator();
     let mut wi = 0;
     while wi < 2 * SIZE {
-        let mut acc = g.clone();
+        let mut acc = g;
         for j in 1..16 {
-            pts.push(acc.clone());
+            pts.push(acc);
             if j < 15 {
                 acc = add(&acc, &g);
             }
@@ -955,7 +955,7 @@ fn sc_mul(a: &Fe, b: &Fe) -> Fe {
     let mut t4 = 0u64;
     let mut t5 = 0u64;
     let mut t6 = 0u64;
-    let mut t7 = 0u64;
+    let mut t7: u64;
     let mut c: u64;
     let bi = b[0];
     c = 0;

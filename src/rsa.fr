@@ -107,7 +107,7 @@ pub struct RsaPublicKey {
 
 fn strip(b: &[u8]) -> Vec<u8> {
     let mut s = b;
-    while s.len() > 0 && s[0] == 0 {
+    while !s.is_empty() && s[0] == 0 {
         s = &s[1..];
     }
     s.to_vec()
@@ -147,7 +147,7 @@ impl RsaPublicKey {
         if n.len() < 64 || (n[n.len() - 1] & 1) == 0 {
             return Err(Error::InvalidKey);
         }
-        if e.len() == 0 || e.len() > 8 || (e[e.len() - 1] & 1) == 0 || (e.len() == 1 && e[0] < 3) {
+        if e.is_empty() || e.len() > 8 || (e[e.len() - 1] & 1) == 0 || (e.len() == 1 && e[0] < 3) {
             return Err(Error::InvalidKey);
         }
         let m = Modulus::new(n.as_slice());
@@ -316,7 +316,7 @@ impl RsaPrivateKey {
     ) -> Result<RsaPrivateKey, Error> {
         let public = RsaPublicKey::from_be_bytes(n, e)?;
         let d = strip(d);
-        if d.len() == 0 || d.len() > public.size() {
+        if d.is_empty() || d.len() > public.size() {
             return Err(Error::InvalidKey);
         }
         let k = RsaPrivateKey {

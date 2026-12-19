@@ -162,7 +162,7 @@ pub trait Mac: Sized {
     /// tag.
     fn verify_truncated_left(self, tag: &[u8]) -> Result<(), MacError> {
         let t = self.finalize();
-        if tag.len() == 0 || tag.len() > t.len() {
+        if tag.is_empty() || tag.len() > t.len() {
             return Err(MacError);
         }
         if constant_time_eq(&t[0..tag.len()], tag) {
@@ -181,7 +181,7 @@ pub trait Mac: Sized {
     /// tag.
     fn verify_truncated_right(self, tag: &[u8]) -> Result<(), MacError> {
         let t = self.finalize();
-        if tag.len() == 0 || tag.len() > t.len() {
+        if tag.is_empty() || tag.len() > t.len() {
             return Err(MacError);
         }
         if constant_time_eq(&t[t.len() - tag.len()..], tag) {

@@ -77,7 +77,7 @@ impl Curve {
         } else {
             nistec_p256::decode_point(b)?
         };
-        if enc.len() == 0 {
+        if enc.is_empty() {
             return None;
         }
         Some(Point { enc })
@@ -213,7 +213,7 @@ pub struct Signature<C: CurveId> {
 // A DER INTEGER's value as the curve's size (unsigned, big-endian).
 fn fixed(v: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut b = v;
-    while b.len() > 0 && b[0] == 0 {
+    while !b.is_empty() && b[0] == 0 {
         b = &b[1..];
     }
     if b.len() > size {
@@ -351,7 +351,7 @@ fn der_integer(out: &mut Vec<u8>, v: &[u8]) {
     while b.len() > 1 && b[0] == 0 {
         b = &b[1..];
     }
-    let pad = b.len() > 0 && (b[0] & 0x80) != 0;
+    let pad = !b.is_empty() && (b[0] & 0x80) != 0;
     out.push(2);
     der_push_len(out, b.len() + if pad { 1 } else { 0 });
     if pad {

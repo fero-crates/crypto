@@ -221,7 +221,7 @@ impl Display for Error {
                 format_args!("x509: a root or intermediate certificate is not authorized to sign for this name: {}", s),
             ),
             Error::Hostname { host, valid } => {
-                if valid.len() == 0 {
+                if valid.is_empty() {
                     if host.parse::<IpAddr>().is_ok() {
                         return f.write_fmt(
                             format_args!("x509: cannot validate certificate for {} because it doesn't contain any IP SANs", host),
@@ -234,7 +234,7 @@ impl Display for Error {
                 f.write_fmt(format_args!("x509: certificate is valid for {}, not {}", valid.join(", "), host))
             }
             Error::UnknownAuthority { hint, candidate } => {
-                if hint.len() == 0 {
+                if hint.is_empty() {
                     return f.write_str("x509: certificate signed by unknown authority");
                 }
                 f.write_fmt(
@@ -479,7 +479,7 @@ impl Name {
     /// The (last) common name, or "".
     pub fn common_name(&self) -> &str {
         let v = self.get("2.5.4.3");
-        if v.len() == 0 { "" } else { v[v.len() - 1] }
+        if v.is_empty() { "" } else { v[v.len() - 1] }
     }
 
     /// Returns the organization (O) values.
@@ -881,7 +881,7 @@ impl Certificate {
     /// or an IP address (against the IP addresses; `[::1]` too).
     pub fn verify_hostname(&self, host: &str) -> Result<(), Error> {
         let mut ip_text = host;
-        if host.len() >= 3 && host.starts_with("[") && host.ends_with("]") {
+        if host.len() >= 3 && host.starts_with('[') && host.ends_with(']') {
             ip_text = &host[1..host.len() - 1];
         }
         if let Ok(ip) = ip_text.parse::<IpAddr>() {
@@ -900,9 +900,9 @@ impl Certificate {
                 if match_hostnames(pattern.as_str(), name.as_str()) {
                     return Ok(());
                 }
-            } else if name.len() > 0
+            } else if !name.is_empty()
                 && name != "."
-                && pattern.len() > 0
+                && !pattern.is_empty()
                 && pattern.to_ascii_lowercase() == name
             {
                 return Ok(());
@@ -925,7 +925,7 @@ impl Certificate {
             Some(r) => {
                 if r.system && PLATFORM_VERIFIER {
                     let p = platform_verify(self, opts);
-                    if p.is_ok() || r.certs.len() == 0 {
+                    if p.is_ok() || r.certs.is_empty() {
                         return p;
                     }
                 }
@@ -947,7 +947,7 @@ impl Certificate {
         }
         check_validity(self, now)?;
         if let Some(h) = &opts.dns_name {
-            if h.len() > 0 {
+            if !h.is_empty() {
                 self.verify_hostname(h.as_str())?;
             }
         }
@@ -972,7 +972,7 @@ impl Certificate {
         // checked).
         let mut usages = opts.key_usages.clone();
         let any = usages.contains(&ExtKeyUsage::Any);
-        if usages.len() == 0 {
+        if usages.is_empty() {
             usages.push(ExtKeyUsage::ServerAuth);
         }
         let mut ok: Vec<Vec<Certificate>> = Vec::new();
@@ -992,7 +992,7 @@ impl Certificate {
             ok.push(ch.clone());
         }
         let _ = incompatible;
-        if ok.len() == 0 {
+        if ok.is_empty() {
             if let Some(e) = constraints_err {
                 return Err(e);
             }
@@ -1023,6 +1023,7 @@ impl fmt::Debug for Certificate {
 // --- Private keys (Go's ParsePKCS8PrivateKey and kin) ------------------------
 
 /// A private key of a certificate.
+#[allow(large_enum_variant)]
 #[derive(Clone)]
 pub enum PrivateKey {
     /// An RSA key.
@@ -1331,7 +1332,7 @@ fn decode_string(tag: u8, v: &[u8]) -> Option<String> {
             i += 2;
         }
         // (A trailing NUL, as some encoders add.)
-        if units.len() > 0 && units[units.len() - 1] == 0 {
+        if !units.is_empty() && units[units.len() - 1] == 0 {
             units.pop();
         }
         return match String::from_utf16(units.as_slice()) {
@@ -1438,8 +1439,8 @@ fn signature_algorithm(raw: &[u8]) -> SignatureAlgorithm {
     };
     let params = r.rest();
     let null_or_none =
-        params.len() == 0 || (params.len() == 2 && params[0] == der::NULL && params[1] == 0);
-    let none = params.len() == 0;
+        params.is_empty() || (params.len() == 2 && params[0] == der::NULL && params[1] == 0);
+    let none = params.is_empty();
     match oid.as_str() {
         "1.2.840.113549.1.1.5" => {
             if null_or_none {
@@ -1882,17 +1883,17 @@ fn normalize_ip(b: &[u8]) -> Vec<u8> {
 // Go's validHostname: labels of letters, digits, '-' (not first) and '_';
 // a pattern may start with a "*" label.
 fn valid_hostname(host: &str, pattern: bool) -> bool {
-    let h = if !pattern && host.ends_with(".") {
+    let h = if !pattern && host.ends_with('.') {
         &host[..host.len() - 1]
     } else {
         host
     };
-    if h.len() == 0 || h.len() > 253 {
+    if h.is_empty() || h.len() > 253 {
         return false;
     }
     let mut i = 0;
     for part in h.split('.') {
-        if part.len() == 0 {
+        if part.is_empty() {
             return false;
         }
         if pattern && i == 0 && part == "*" {
@@ -1917,12 +1918,12 @@ fn valid_hostname(host: &str, pattern: bool) -> bool {
 }
 
 fn match_hostnames(pattern: &str, host: &str) -> bool {
-    let h = if host.ends_with(".") {
+    let h = if host.ends_with('.') {
         &host[..host.len() - 1]
     } else {
         host
     };
-    if pattern.len() == 0 || h.len() == 0 {
+    if pattern.is_empty() || h.is_empty() {
         return false;
     }
     let p: Vec<&str> = pattern.split('.').collect();
@@ -1999,19 +2000,19 @@ fn check_validity(c: &Certificate, now: i64) -> Result<(), Error> {
 // Go's matchDomainConstraint: domain is under constraint ("example.com"
 // takes itself and its subdomains, ".example.com" only subdomains).
 fn match_domain_constraint(domain: &str, constraint: &str) -> bool {
-    if constraint.len() == 0 {
+    if constraint.is_empty() {
         return true;
     }
     let mut cons = constraint;
     let mut must_sub = false;
-    if cons.starts_with(".") {
+    if cons.starts_with('.') {
         must_sub = true;
         cons = &cons[1..];
     }
     let d: Vec<&str> = domain.split('.').collect();
     let c: Vec<&str> = cons.split('.').collect();
     for l in d.iter() {
-        if l.len() == 0 {
+        if l.is_empty() {
             return false;
         }
     }
@@ -2055,11 +2056,11 @@ fn dns_query(constraints: &[String], name: &str, permitted: bool) -> Option<Stri
     }
     // An excluded name's wildcard covers it ("*.example.com" and
     // "bad.example.com").
-    if !permitted && name.starts_with("*") {
+    if !permitted && name.starts_with('*') {
         let trimmed = trim_first_label(name);
         for c in constraints.iter() {
             let t = trim_first_label(c.as_str());
-            if t.len() > 0 && t == trimmed {
+            if !t.is_empty() && t == trimmed {
                 return Some(c.clone());
             }
         }
@@ -2086,7 +2087,7 @@ fn ip_string(b: &[u8]) -> String {
 fn check_constraints(nc: &NameConstraints, c: &Certificate) -> Result<(), String> {
     for ip in c.ips.iter() {
         let b = normalize_ip(ip.as_slice());
-        if nc.permitted_ips.len() > 0 {
+        if !nc.permitted_ips.is_empty() {
             let mut ok = false;
             for p in nc.permitted_ips.iter() {
                 if ip_in(b.as_slice(), p) {
@@ -2109,14 +2110,15 @@ fn check_constraints(nc: &NameConstraints, c: &Certificate) -> Result<(), String
     }
     for name in c.dns_names.iter() {
         let n = name.as_str();
-        if nc.permitted_dns.len() > 0 && dns_query(nc.permitted_dns.as_slice(), n, true).is_none() {
+        if !nc.permitted_dns.is_empty() && dns_query(nc.permitted_dns.as_slice(), n, true).is_none()
+        {
             return Err(format!("DNS name {:?} is not permitted by any constraint", n));
         }
         if let Some(e) = dns_query(nc.excluded_dns.as_slice(), n, false) {
             return Err(format!("DNS name {:?} is excluded by constraint {:?}", n, e));
         }
     }
-    if nc.other && (c.emails.len() > 0 || c.uris.len() > 0) {
+    if nc.other && (!c.emails.is_empty() || !c.uris.is_empty()) {
         return Err("email address and URI constraints are not supported".to_string());
     }
     Ok(())
@@ -2156,7 +2158,7 @@ fn chain_allows(chain: &[Certificate], usages: &[ExtKeyUsage]) -> bool {
     while i > 0 {
         i -= 1;
         let c = &chain[i];
-        if c.ext_key_usage.len() == 0 || c.ext_key_usage.contains(&ExtKeyUsage::Any) {
+        if c.ext_key_usage.is_empty() || c.ext_key_usage.contains(&ExtKeyUsage::Any) {
             continue;
         }
         let mut keep: Vec<ExtKeyUsage> = Vec::new();
@@ -2175,7 +2177,7 @@ fn chain_allows(chain: &[Certificate], usages: &[ExtKeyUsage]) -> bool {
                 keep.push(u.clone());
             }
         }
-        if keep.len() == 0 {
+        if keep.is_empty() {
             return false;
         }
         left = keep;
@@ -2187,11 +2189,11 @@ fn chain_allows(chain: &[Certificate], usages: &[ExtKeyUsage]) -> bool {
 // organization, else the serial number.
 fn candidate_name(c: &Certificate) -> String {
     let cn = c.subject.common_name();
-    if cn.len() > 0 {
+    if !cn.is_empty() {
         return cn.to_string();
     }
     let o = c.subject.organization();
-    if o.len() > 0 {
+    if !o.is_empty() {
         return o[0].to_string();
     }
     format!("serial:{}", hex::encode(c.serial.as_slice()))
@@ -2282,7 +2284,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        if out.len() > 0 {
+        if !out.is_empty() {
             return Ok(out);
         }
         if let Some(e) = err {
@@ -2423,7 +2425,7 @@ impl CertPool {
 
     /// Returns whether the pool has no certificates.
     pub fn is_empty(&self) -> bool {
-        self.certs.len() == 0
+        self.certs.is_empty()
     }
 
     /// The certificates in the order added.
@@ -2448,7 +2450,7 @@ impl CertPool {
                 let p = &self.certs[*i];
                 if p.subject_key_id == c.authority_key_id {
                     matching.push(p.clone());
-                } else if p.subject_key_id.len() == 0 || c.authority_key_id.len() == 0 {
+                } else if p.subject_key_id.is_empty() || c.authority_key_id.is_empty() {
                     one.push(p.clone());
                 } else {
                     rest.push(p.clone());
@@ -2509,12 +2511,12 @@ fn platform_finish(
     opts: &VerifyOptions,
 ) -> Result<Vec<Vec<Certificate>>, Error> {
     if let Some(h) = &opts.dns_name {
-        if h.len() > 0 {
+        if !h.is_empty() {
             chain[0].verify_hostname(h.as_str())?;
         }
     }
     let mut usages = opts.key_usages.clone();
-    if usages.len() == 0 {
+    if usages.is_empty() {
         usages.push(ExtKeyUsage::ServerAuth);
     }
     if !usages.contains(&ExtKeyUsage::Any) && !chain_allows(chain.as_slice(), usages.as_slice()) {
@@ -2549,7 +2551,7 @@ fn load_system_roots() -> Result<CertPool, String> {
         .map(|s: &&str| -> String { (*s).to_string() })
         .collect();
     if let Ok(f) = std::env::var("SSL_CERT_FILE") {
-        if f.len() > 0 {
+        if !f.is_empty() {
             files = vec_of_str(f);
         }
     }
@@ -2561,7 +2563,7 @@ fn load_system_roots() -> Result<CertPool, String> {
                 break;
             }
             Err(e) => {
-                if first_err.len() == 0 {
+                if first_err.is_empty() {
                     first_err = format!("{}: {}", f, e);
                 }
             }
@@ -2573,7 +2575,7 @@ fn load_system_roots() -> Result<CertPool, String> {
         .map(|s: &&str| -> String { (*s).to_string() })
         .collect();
     if let Ok(d) = std::env::var("SSL_CERT_DIR") {
-        if d.len() > 0 {
+        if !d.is_empty() {
             dirs = d
                 .split(':')
                 .map(|s: &str| -> String { s.to_string() })
@@ -2594,7 +2596,7 @@ fn load_system_roots() -> Result<CertPool, String> {
             // their hashes, as Go's readUniqueDirectoryEntries.)
             let path = ent.path();
             if let Ok(target) = std::fs::read_link(&path) {
-                if !target.to_str().unwrap_or("/").contains("/") {
+                if !target.to_str().unwrap_or("/").contains('/') {
                     continue;
                 }
             }
@@ -2603,7 +2605,7 @@ fn load_system_roots() -> Result<CertPool, String> {
             }
         }
     }
-    if pool.len() > 0 || first_err.len() == 0 {
+    if !pool.is_empty() || first_err.is_empty() {
         return Ok(pool);
     }
     Err(first_err)
@@ -2771,7 +2773,7 @@ fn platform_verify_in(
         None => String::new(),
     };
     let mut name = 0usize;
-    if host.len() > 0 {
+    if !host.is_empty() {
         name = cf.keep(unsafe {
             CFStringCreateWithBytes(0, host.as_ptr(), host.len() as isize, CF_UTF8, 0)
         });
@@ -2825,7 +2827,7 @@ fn platform_verify_in(
         }
         chain.push(Certificate::from_der(cf_bytes(d).as_slice())?);
     }
-    if chain.len() == 0 {
+    if chain.is_empty() {
         return Err(Error::Platform(
             "macOS certificate verification internal error".to_string(),
         ));
@@ -2986,8 +2988,8 @@ fn verify_chain_context(
         });
     }
     if let Some(h) = &opts.dns_name {
-        if h.len() > 0 {
-            let name = if h.ends_with(".") {
+        if !h.is_empty() {
+            let name = if h.ends_with('.') {
                 &h[..h.len() - 1]
             } else {
                 h.as_str()
@@ -3056,7 +3058,7 @@ fn verify_chain_context(
     for i in 0..n {
         out.push(context_cert(rdp(rdp(elems + 8 * i) + 8))?);
     }
-    if out.len() == 0 {
+    if out.is_empty() {
         return Err(Error::Platform(
             "internal error: system verifier returned an empty chain".to_string(),
         ));
@@ -3128,7 +3130,7 @@ fn platform_chains(
 ) -> Result<Vec<Vec<Certificate>>, Error> {
     // The requested usages' OIDs (NUL-terminated); none for Any.
     let mut usages = opts.key_usages.clone();
-    if usages.len() == 0 {
+    if usages.is_empty() {
         usages.push(ExtKeyUsage::ServerAuth);
     }
     let mut oids: Vec<Vec<u8>> = Vec::new();
@@ -3245,7 +3247,7 @@ fn platform_chains(
         }
     }
     unsafe { CertFreeCertificateChain(top) };
-    if chains.len() == 0 {
+    if chains.is_empty() {
         return match top_err {
             Some(e) => Err(e),
             None => Err(Error::Platform("no chain".to_string())),

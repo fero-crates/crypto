@@ -89,12 +89,12 @@ impl<'a> Reader<'a> {
 
     /// Returns whether everything has been read.
     pub fn is_empty(&self) -> bool {
-        self.b.len() == 0
+        self.b.is_empty()
     }
 
     /// The next element's tag.
     pub fn peek_tag(&self) -> Option<u8> {
-        if self.b.len() == 0 {
+        if self.b.is_empty() {
             None
         } else {
             Some(self.b[0])
@@ -204,7 +204,7 @@ impl<'a> Reader<'a> {
     /// An INTEGER's two's-complement bytes, minimally encoded.
     pub fn read_integer_bytes(&mut self) -> Option<&'a [u8]> {
         let c = self.read(INTEGER)?;
-        if c.len() == 0 {
+        if c.is_empty() {
             return None;
         }
         if c.len() > 1
@@ -246,7 +246,7 @@ impl<'a> Reader<'a> {
     pub fn read_oid(&mut self) -> Option<&'a [u8]> {
         let c = self.read(OID)?;
         // Non-empty, the last byte ends an arc, no arc starts with 0x80.
-        if c.len() == 0 || (c[c.len() - 1] & 0x80) != 0 {
+        if c.is_empty() || (c[c.len() - 1] & 0x80) != 0 {
             return None;
         }
         let mut start = true;
@@ -263,7 +263,7 @@ impl<'a> Reader<'a> {
     /// (and zero, as DER wants).
     pub fn read_bit_string(&mut self) -> Option<(&'a [u8], u8)> {
         let c = self.read(BIT_STRING)?;
-        if c.len() == 0 {
+        if c.is_empty() {
             return None;
         }
         let unused = c[0];
@@ -405,10 +405,10 @@ pub fn oid_string(b: &[u8]) -> String {
         if (*x & 0x80) == 0 {
             if first {
                 let a = if v < 80 { v / 40 } else { 2 };
-                out.push_str(format!("{}.{}", a, v - a * 40).as_str());
+                let _ = std::fmt::write(&mut out, format_args!("{}.{}", a, v - a * 40));
                 first = false;
             } else {
-                out.push_str(format!(".{}", v).as_str());
+                let _ = std::fmt::write(&mut out, format_args!(".{}", v));
             }
             v = 0;
         }
