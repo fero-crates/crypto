@@ -183,7 +183,7 @@ pub fn has_hardware() -> bool {
 
 /// An expanded AES key of any size.
 #[derive(Clone)]
-pub struct Key {
+pub(crate) struct Key {
     rounds: usize,
     /// The round keys as words (software).
     ek: Vec<u32>,
@@ -201,7 +201,7 @@ fn sub_word(w: u32) -> u32 {
 
 impl Key {
     /// The expansion of a 16, 24 or 32-byte key.
-    pub fn new(key: &[u8]) -> Result<Key, InvalidLength> {
+    pub(crate) fn new(key: &[u8]) -> Result<Key, InvalidLength> {
         let nk = key.len() / 4;
         if key.len() != 16 && key.len() != 24 && key.len() != 32 {
             return Err(InvalidLength);
@@ -244,7 +244,8 @@ impl Key {
 
     /// The same key run in software even with the CPU's instructions (to
     /// compare the two).
-    pub fn software(&self) -> Key {
+    #[cfg(test)]
+    pub(crate) fn software(&self) -> Key {
         Key {
             rounds: self.rounds,
             ek: self.ek.clone(),
@@ -254,22 +255,22 @@ impl Key {
     }
 
     /// Whether it runs on the CPU's instructions.
-    pub fn hardware(&self) -> bool {
+    pub(crate) fn hardware(&self) -> bool {
         self.hw
     }
 
     /// The number of rounds (10, 12 or 14).
-    pub fn rounds(&self) -> usize {
+    pub(crate) fn rounds(&self) -> usize {
         self.rounds
     }
 
     /// The round keys as bytes (16 each, rounds + 1 of them).
-    pub fn round_keys(&self) -> &[u8] {
+    pub(crate) fn round_keys(&self) -> &[u8] {
         self.xk.as_slice()
     }
 
     /// Encrypts n = src.len() / 16 blocks from src to dst (as long).
-    pub fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
+    pub(crate) fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
         let n = src.len() / 16;
         if dst.len() < 16 * n {
             std::panic::panic!("aes: the destination is too short");
@@ -338,14 +339,14 @@ impl Key {
     }
 
     /// Encrypts a 16-byte block in place.
-    pub fn encrypt_block(&self, block: &mut [u8]) {
+    pub(crate) fn encrypt_block(&self, block: &mut [u8]) {
         let mut src = [0u8; 16];
         src.copy_from_slice(&block[..16]);
         self.encrypt_blocks(&src, block);
     }
 
     /// Decrypts a 16-byte block in place (in software).
-    pub fn decrypt_block(&self, block: &mut [u8]) {
+    pub(crate) fn decrypt_block(&self, block: &mut [u8]) {
         let inv = &LazyLock::force(&TABLES).inv;
         let mut s: [u8; 16] = [0; 16];
         let mut i = 0;
@@ -454,11 +455,6 @@ impl Aes128 {
     pub fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
         self.key.encrypt_blocks(src, dst);
     }
-
-    /// The expanded key.
-    pub fn key(&self) -> &Key {
-        &self.key
-    }
 }
 
 /// The AES-192 block cipher (24-byte keys, 16-byte blocks).
@@ -510,11 +506,6 @@ impl Aes192 {
     /// Encrypts whole blocks from src to dst.
     pub fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
         self.key.encrypt_blocks(src, dst);
-    }
-
-    /// The expanded key.
-    pub fn key(&self) -> &Key {
-        &self.key
     }
 }
 
@@ -569,9 +560,45 @@ impl Aes256 {
     pub fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
         self.key.encrypt_blocks(src, dst);
     }
+}
 
-    /// The expanded key.
-    pub fn key(&self) -> &Key {
-        &self.key
+#[cfg(test)]
+mod tests {
+    use hex;
+
+    use super::Key;
+
+    fn h(s: &str) -> Vec<u8> {
+        hex::decode(s).unwrap()
+    }
+
+    #[test]
+    fn aes_key_fips197_hw_and_sw() {
+        let pt = h("00112233445566778899aabbccddeeff");
+        let cases = [
+            (
+                "000102030405060708090a0b0c0d0e0f",
+                "69c4e0d86a7b0430d8cdb78070b4c55a",
+            ),
+            (
+                "000102030405060708090a0b0c0d0e0f1011121314151617",
+                "dda97ca4864cdfe06eaf70a0ec0d7191",
+            ),
+            (
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+                "8ea2b7ca516745bfeafc49904b496089",
+            ),
+        ];
+        for (k, want) in cases.iter() {
+            let key = Key::new(h(*k).as_slice()).unwrap();
+            let variants = [key.clone(), key.software()];
+            for kk in variants.iter() {
+                let mut b = pt.clone();
+                kk.encrypt_block(b.as_mut_slice());
+                assert_eq!(hex::encode(&b).as_str(), *want);
+                kk.decrypt_block(b.as_mut_slice());
+                assert_eq!(&b, &pt);
+            }
+        }
     }
 }

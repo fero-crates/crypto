@@ -2,7 +2,7 @@
 // constants at the end): PKCS#1 v1.5 and PSS, SHA-1 and SHA-2, 2048 and
 // 3072-bit keys.
 
-use crypto::rsa::{RsaPublicKey, Pkcs1v15Sign, Pss, SignatureScheme};
+use crypto::rsa::{RsaPublicKey, Pkcs1v15Sign, Pss};
 use crypto::sha1::Sha1;
 use crypto::sha2::{Sha256, Sha384, Sha512};
 use hex;
@@ -50,10 +50,10 @@ fn against_go() {
             // Not a PSS signature.
             assert!(key.verify(any_salt(f[1]), hashed.as_slice(), sig.as_slice()).is_err());
         } else {
-            assert!(key.verify(pss.clone(), hashed.as_slice(), sig.as_slice()).is_ok());
+            assert!(key.verify(pss, hashed.as_slice(), sig.as_slice()).is_ok());
             assert!(key.verify(any_salt(f[1]), hashed.as_slice(), sig.as_slice()).is_ok());
-            assert!(key.verify(pss.clone(), hashed.as_slice(), bad.as_slice()).is_err());
-            assert!(key.verify(pss.clone(), other.as_slice(), sig.as_slice()).is_err());
+            assert!(key.verify(pss, hashed.as_slice(), bad.as_slice()).is_err());
+            assert!(key.verify(pss, other.as_slice(), sig.as_slice()).is_err());
             if f[2] != "pssmax" {
                 // The salt's length is checked.
                 let n = f[2][3..].parse::<usize>().unwrap();

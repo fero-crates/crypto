@@ -34,7 +34,7 @@ use crate::{nat::Modulus, nistec_p256, nistec_p384};
 
 /// A point: its uncompressed SEC 1 encoding (validated).
 #[derive(Clone)]
-pub struct Point {
+pub(crate) struct Point {
     enc: Vec<u8>,
 }
 
@@ -54,7 +54,7 @@ fn h(s: &str) -> Vec<u8> {
 
 impl Curve {
     /// The curve of name ("P-256" or "P-384") and order n (hex).
-    pub fn new(name: &'static str, n: &str) -> Curve {
+    pub(crate) fn new(name: &'static str, n: &str) -> Curve {
         let kind: u8 = if name == "P-384" { 1 } else { 0 };
         Curve {
             name,
@@ -65,13 +65,13 @@ impl Curve {
     }
 
     /// The length of a coordinate or a scalar in bytes.
-    pub fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         self.size
     }
 
     /// The point of a SEC1 encoding (uncompressed 04 || x || y, or
     /// compressed 02/03 || x), if on the curve (and not the identity).
-    pub fn decode(&self, b: &[u8]) -> Option<Point> {
+    pub(crate) fn decode(&self, b: &[u8]) -> Option<Point> {
         let enc = if self.kind == 1 {
             nistec_p384::decode_point(b)?
         } else {
@@ -84,12 +84,12 @@ impl Curve {
     }
 
     /// The uncompressed SEC1 encoding of a point.
-    pub fn encode(&self, pt: &Point) -> Vec<u8> {
+    pub(crate) fn encode(&self, pt: &Point) -> Vec<u8> {
         pt.enc.clone()
     }
 
     /// A random scalar in [1, n).
-    pub fn random_scalar(&self) -> Vec<u8> {
+    pub(crate) fn random_scalar(&self) -> Vec<u8> {
         let size = self.size();
         loop {
             let mut k: Vec<u8> = Vec::new();
@@ -104,7 +104,7 @@ impl Curve {
     }
 
     /// Whether k (big-endian) is a valid secret scalar: in [1, n).
-    pub fn valid_scalar(&self, k: &[u8]) -> bool {
+    pub(crate) fn valid_scalar(&self, k: &[u8]) -> bool {
         if k.len() != self.size() {
             return false;
         }
@@ -124,13 +124,13 @@ impl Curve {
     }
 
     /// The public key (uncompressed) of the secret scalar k.
-    pub fn public_key(&self, k: &[u8]) -> Vec<u8> {
+    pub(crate) fn public_key(&self, k: &[u8]) -> Vec<u8> {
         self.base_mult(k)
     }
 
     /// ECDH: the x-coordinate of k * peer (big-endian, the size), if not
     /// the identity.
-    pub fn ecdh(&self, k: &[u8], peer: &Point) -> Option<Vec<u8>> {
+    pub(crate) fn ecdh(&self, k: &[u8], peer: &Point) -> Option<Vec<u8>> {
         if self.kind == 1 {
             nistec_p384::ecdh(k, peer.enc.as_slice())
         } else {
@@ -141,7 +141,7 @@ impl Curve {
     /// An ECDSA signature (r, s), big-endian, of hash by the secret scalar
     /// d (FIPS 186-4 6.4.1), with a random nonce; constant-time in d and
     /// the nonce.
-    pub fn sign(&self, d: &[u8], hash: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    pub(crate) fn sign(&self, d: &[u8], hash: &[u8]) -> (Vec<u8>, Vec<u8>) {
         loop {
             let k = self.random_scalar();
             let r = if self.kind == 1 {
@@ -157,7 +157,7 @@ impl Curve {
 
     /// Whether (r, s) (big-endian) is the ECDSA signature of hash by the
     /// key q (FIPS 186-4 6.4.2).
-    pub fn verify(&self, q: &Point, hash: &[u8], r: &[u8], s: &[u8]) -> bool {
+    pub(crate) fn verify(&self, q: &Point, hash: &[u8], r: &[u8], s: &[u8]) -> bool {
         if self.kind == 1 {
             nistec_p384::verify(q.enc.as_slice(), hash, r, s)
         } else {
