@@ -92,7 +92,7 @@
 //!
 //! # What is checked
 //!
-//! As Go: names are checked against the subject alternative names only
+//! Host names are checked against the subject alternative names only
 //! (not the common name), wildcards only as a whole leftmost label; a
 //! CA's name constraints apply to DNS names and IP addresses (a chain
 //! with constrained email or URI names fails); SHA-1 signatures fail;
@@ -103,10 +103,10 @@
 //!
 //! # The system's roots
 //!
-//! As Go: on macOS the platform's verifier (Security.framework's
+//! On macOS the platform's verifier is used (Security.framework's
 //! `SecTrustEvaluateWithError`, which also checks revocation and Apple's
-//! policies), on Windows CryptoAPI's (`CertGetCertificateChain`); elsewhere
-//! the CA bundle files and directories: the first of
+//! policies), on Windows CryptoAPI's (`CertGetCertificateChain`) is used;
+//! elsewhere the CA bundle files and directories are loaded: the first of
 //! `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`,
 //! ... `/etc/ssl/cert.pem` (`SSL_CERT_FILE` instead), and the files in
 //! `/etc/ssl/certs`, `/etc/pki/tls/certs` and Android's
@@ -504,7 +504,7 @@ impl Name {
 }
 
 impl Display for Name {
-    /// As RFC 2253 (and Go): last attribute first, "CN=x,O=y,C=z".
+    /// Formats per RFC 2253: last attribute first, "CN=x,O=y,C=z".
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         let mut i = self.attrs.len();
         while i > 0 {
@@ -2395,8 +2395,9 @@ impl CertPool {
         self.certs.push(c);
     }
 
-    /// Adds the certificates of PEM text; whether any was added (blocks
-    /// that are not certificates, or do not parse, are skipped as Go).
+    /// Adds the certificates from PEM text and returns whether any was
+    /// added (blocks that are not certificates or fail to parse are
+    /// skipped).
     pub fn append_certs_from_pem(&mut self, pem: &[u8]) -> bool {
         let blocks = match pem::parse_many(pem) {
             Ok(b) => b,
@@ -2473,9 +2474,9 @@ fn system_roots() -> Result<&'static CertPool, Error> {
     }
 }
 
-/// A copy of the system's trusted roots. On macOS and Windows (as Go) a
-/// pool that stands for the platform's verifier: it has no certificates
-/// of its own, and those added are tried when the platform rejects a
+/// A copy of the system's trusted roots. On macOS and Windows, returns a
+/// pool backed by the platform's verifier: it has no certificates of its
+/// own, and any added certificates are tried when the platform rejects a
 /// chain.
 pub fn system_cert_pool() -> Result<CertPool, Error> {
     if PLATFORM_VERIFIER {

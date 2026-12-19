@@ -1,4 +1,4 @@
-//! RSA signatures (RFC 8017), with the API of RustCrypto's `rsa` crate.
+//! RSA signatures (RFC 8017).
 //!
 //! An [`RsaPublicKey`](crate::rsa::RsaPublicKey) (from n and e, or
 //! PKCS#1 DER) verifies a hash's signature under
@@ -51,8 +51,8 @@ use crate::{
     subtle::constant_time_eq,
 };
 
-/// A bad key or a signature that does not verify (as the crate's
-/// `rsa::Error`, without detail for signatures).
+/// A bad key or a signature that does not verify (without detail for
+/// failed signature verification).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The key is malformed, too small or inconsistent, or too small for
@@ -86,8 +86,8 @@ impl Display for Error {
 /// use crypto::sha2::{Digest, Sha256};
 /// use hex;
 ///
-/// // A 512-bit test key (PKCS#1 RSAPublicKey DER) and its signature of
-/// // "hello", made with `openssl dgst -sha256 -sign`.
+/// // A 512-bit test key (PKCS#1 RSAPublicKey DER) and its PKCS#1 v1.5
+/// // SHA-256 signature of "hello".
 /// let der = hex::decode("3048024100e37ad93203e151cf83fa7b12eff9237063f36f2394715ee5d8dedfdfce9a4d1cc210f2fca6d698803fb5e0b7f140d20ce64692021e9d050fd1a0c6269a8567d30203010001").unwrap();
 /// let sig = hex::decode("22668f4a925383f8af457dba3fce1983f657cd9a8b9271f5aa638c67569f623a2f35dbed1e65b9a6832610e021ab53e15ec87dc940309b4aabb94f26f335e292").unwrap();
 /// let key = RsaPublicKey::from_pkcs1_der(der.as_slice()).unwrap();
@@ -239,7 +239,7 @@ impl RsaPublicKey {
 ///
 /// # Examples
 ///
-/// The PKCS#1 v1.5 signature is deterministic: the same as OpenSSL's.
+/// PKCS#1 v1.5 signing is deterministic.
 ///
 /// ```
 /// use crypto::rsa::{Pkcs1v15Sign, RsaPrivateKey};
@@ -484,8 +484,7 @@ fn vec_of2(a: Vec<u8>, b: Vec<u8>) -> Vec<Vec<u8>> {
     v
 }
 
-/// A signature scheme (as the crate's `SignatureScheme`): [`Pkcs1v15Sign`]
-/// or [`Pss`].
+/// An RSA signature scheme: [`Pkcs1v15Sign`] or [`Pss`].
 pub trait SignatureScheme {
     /// Checks that `sig` is `key`'s signature of `hashed`.
     ///
@@ -599,8 +598,8 @@ fn digest_fn<D: Digest>(b: &[u8]) -> Vec<u8> {
 }
 
 impl Pss {
-    /// For hashes by D, the salt as long as the hash (as the crate's, and
-    /// TLS 1.3's).
+    /// For hashes by `D`, with a salt length equal to the hash output length
+    /// (as required by TLS 1.3).
     pub fn new<D: Digest>() -> Pss {
         Pss {
             hash: digest_fn::<D>,

@@ -1,9 +1,8 @@
-//! Ed25519 signatures (RFC 8032), with the API of the `ed25519-dalek`
-//! crate: [`SigningKey`](crate::ed25519::SigningKey) (from a
-//! 32-byte seed), [`VerifyingKey`](crate::ed25519::VerifyingKey)
-//! (32 bytes) and [`Signature`](crate::ed25519::Signature) (64
-//! bytes); `sign` and `verify` are inherent methods (there are no
-//! `Signer`/`Verifier` traits).
+//! Ed25519 signatures (RFC 8032):
+//! [`SigningKey`](crate::ed25519::SigningKey) (from a 32-byte seed),
+//! [`VerifyingKey`](crate::ed25519::VerifyingKey) (32 bytes) and
+//! [`Signature`](crate::ed25519::Signature) (64 bytes), with `sign` and
+//! `verify` as inherent methods.
 //!
 //! Signing is deterministic and constant-time; keep the seed secret.
 //!
@@ -791,8 +790,8 @@ impl VerifyingKey {
         Ok(())
     }
 
-    /// The same as [`VerifyingKey::verify`]: its checks (S below L) are
-    /// already those of ed25519-dalek's `verify_strict` that matter.
+    /// Verifies `sig` against `msg` identically to [`VerifyingKey::verify`],
+    /// enforcing that `S < L` and that the encoded equation equals `R`.
     ///
     /// # Errors
     ///

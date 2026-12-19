@@ -1,7 +1,7 @@
-//! The NIST P-384 curve (secp384r1), with the API of RustCrypto's p384
-//! crate: `ecdsa::{SigningKey, VerifyingKey, Signature}` (`sign`/`verify` hash
+//! The NIST P-384 curve (secp384r1):
+//! `ecdsa::{SigningKey, VerifyingKey, Signature}` (`sign`/`verify` hash
 //! with SHA-384) and `ecdh::{EphemeralSecret, PublicKey, SharedSecret}`.
-//! The arithmetic is [`crate::ec`]'s.
+//! The curve arithmetic is provided by [`crate::ec`].
 //!
 //! # Examples
 //!
@@ -20,11 +20,12 @@
 //! ```
 
 use std::sync::LazyLock;
+
 use crate::{
-        Digest,
-        ec::{Curve, CurveId},
-        sha2::Sha384,
-    };
+    Digest,
+    ec::{Curve, CurveId},
+    sha2::Sha384,
+};
 
 /// The curve, as a type parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

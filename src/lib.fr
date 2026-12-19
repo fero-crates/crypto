@@ -1,32 +1,27 @@
 //! Cryptography: hashes, MACs, ciphers, signatures, key exchange and
-//! X.509 certificates, with the APIs of the RustCrypto crates (and
-//! ed25519-dalek, x25519-dalek, p256, p384, rsa).
+//! X.509 certificates.
 //!
-//! - [`md5::Md5`](crate::md5::Md5),
-//!   [`sha1::Sha1`](crate::sha1::Sha1), [`sha2`](crate::sha2)'s
-//!   `Sha224`, `Sha256`, `Sha384` and `Sha512`: hashes, used through the
-//!   [`Digest`](crate::Digest) trait.
-//! - [`hmac::Hmac<D>`](crate::hmac::Hmac): HMAC (RFC 2104) over any of
-//!   them, used through the [`Mac`](crate::hmac::Mac) trait.
+//! - [`md5::Md5`](crate::md5::Md5), [`sha1::Sha1`](crate::sha1::Sha1),
+//!   [`sha2`](crate::sha2)'s `Sha224`, `Sha256`, `Sha384` and `Sha512`: hashes,
+//!   used through the [`Digest`](crate::Digest) trait.
+//! - [`hmac::Hmac<D>`](crate::hmac::Hmac): HMAC (RFC 2104) over any of them,
+//!   used through the [`Mac`](crate::hmac::Mac) trait.
 //! - [`hkdf::Hkdf<D>`](crate::hkdf::Hkdf): HKDF (RFC 5869).
 //! - [`subtle`](crate::subtle): constant-time comparison.
-//! - [`aes`](crate::aes): the AES block cipher;
-//!   [`aes_gcm`](crate::aes_gcm) and
-//!   [`chacha20poly1305`](crate::chacha20poly1305): authenticated
-//!   encryption, used through [`aead`](crate::aead)'s traits.
+//! - [`aes`](crate::aes): the AES block cipher; [`aes_gcm`](crate::aes_gcm) and
+//!   [`chacha20poly1305`](crate::chacha20poly1305): authenticated encryption,
+//!   used through [`aead`](crate::aead)'s traits.
 //! - [`ed25519`](crate::ed25519): Ed25519 signatures;
-//!   [`x25519`](crate::x25519): X25519 key exchange;
-//!   [`p256`](crate::p256), [`p384`](crate::p384): ECDSA and
-//!   ECDH on the NIST curves; [`rsa`](crate::rsa): RSA signatures
-//!   (PKCS#1 v1.5, PSS).
+//!   [`x25519`](crate::x25519): X25519 key exchange; [`p256`](crate::p256),
+//!   [`p384`](crate::p384): ECDSA and ECDH on the NIST curves;
+//!   [`rsa`](crate::rsa): RSA signatures (PKCS#1 v1.5, PSS).
 //! - [`x509`](crate::x509): X.509 certificates and chain verification;
-//!   [`der`](crate::der) reads DER; [`nat`](crate::nat) is
-//!   constant-time modular arithmetic.
+//!   [`der`](crate::der) reads DER; [`nat`](crate::nat) is constant-time
+//!   modular arithmetic.
 //!
-//! Outputs are `Vec<u8>` (the crates return fixed-size `GenericArray`s),
-//! and keys and nonces are `&[u8]` whose length is checked. Hashers
-//! implement `io::Write`, so `io::copy(&mut file, &mut hasher)` hashes a
-//! whole stream.
+//! Outputs are returned as `Vec<u8>`, and keys and nonces are passed as
+//! `&[u8]` with runtime length checks. Hashers implement `io::Write`, so
+//! `io::copy(&mut file, &mut hasher)` hashes a whole stream.
 //!
 //! # Security
 //!
@@ -92,7 +87,7 @@ use std::{
 /// A cryptographic hash function.
 ///
 /// Implementations provide `new`, `update_bytes`, `finalize_bytes` and
-/// `reset`; the rest is the API of RustCrypto's `Digest`. Hashers are
+/// `reset`, with default convenience methods built on top. Hashers are
 /// values: cloning one forks the state.
 ///
 /// # Examples

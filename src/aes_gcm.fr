@@ -1,8 +1,7 @@
-//! AES-GCM (NIST SP 800-38D), authenticated encryption, with the API of
-//! RustCrypto's `aes-gcm` crate:
+//! AES-GCM (NIST SP 800-38D) authenticated encryption:
 //! [`Aes128Gcm`](crate::aes_gcm::Aes128Gcm) and
-//! [`Aes256Gcm`](crate::aes_gcm::Aes256Gcm), 12-byte nonces and 16-byte
-//! tags, used through [`crate::aead`]'s traits.
+//! [`Aes256Gcm`](crate::aes_gcm::Aes256Gcm), using 12-byte nonces and
+//! 16-byte tags through [`crate::aead`]'s traits.
 //!
 //! With the CPU's AES and carry-less multiplication instructions, counter
 //! mode and GHASH run in assembly (aes_gcm_arm64.s, aes_gcm_amd64.s; in

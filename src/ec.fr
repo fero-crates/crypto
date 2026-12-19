@@ -173,12 +173,11 @@ pub trait CurveId {
     /// Returns the curve's constants.
     fn curve() -> &'static Curve;
     /// The hash `VerifyingKey::verify` applies (SHA-256 for P-256, SHA-384
-    /// for P-384, as the crates).
+    /// for P-384).
     fn hash(msg: &[u8]) -> Vec<u8>;
 }
 
-/// A bad key, point or signature (as signature::Error and
-/// elliptic_curve::Error: no detail).
+/// A bad key, point or signature. Carries no detail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error;
 
@@ -191,8 +190,8 @@ impl Display for Error {
 /// An ECDSA signature (r, s), each the curve's size (32 bytes for P-256,
 /// 48 for P-384).
 ///
-/// It converts from and to the fixed-size form `r || s` (as JOSE and the
-/// crates' `to_bytes`) and the DER form (as X.509 and TLS).
+/// It converts from and to the fixed-size `r || s` form (used by JOSE)
+/// and the DER form (used by X.509 and TLS).
 ///
 /// # Examples
 ///

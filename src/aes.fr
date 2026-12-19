@@ -1,8 +1,7 @@
-//! The AES block cipher (FIPS 197), with the API of RustCrypto's `aes`
-//! crate: [`Aes128`](crate::aes::Aes128),
-//! [`Aes192`](crate::aes::Aes192) and
-//! [`Aes256`](crate::aes::Aes256), made with `new_from_slice(key)`,
-//! encrypting and decrypting 16-byte blocks in place.
+//! The AES block cipher (FIPS 197): [`Aes128`](crate::aes::Aes128),
+//! [`Aes192`](crate::aes::Aes192) and [`Aes256`](crate::aes::Aes256),
+//! made with `new_from_slice(key)`, encrypting and decrypting 16-byte
+//! blocks in place.
 //!
 //! A block cipher alone is not encryption: to encrypt messages use an AEAD
 //! such as [`crate::aes_gcm`].

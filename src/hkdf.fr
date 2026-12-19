@@ -1,5 +1,4 @@
-//! HKDF (RFC 5869), the HMAC-based key derivation function, with the API
-//! of RustCrypto's `hkdf` crate.
+//! HKDF (RFC 5869), the HMAC-based key derivation function.
 //!
 //! HKDF turns input keying material (a shared secret from a key exchange,
 //! a master key) into one or more strong keys: `Hkdf::<Sha256>::new(salt,
@@ -24,11 +23,20 @@
 //! assert_eq!(hex::encode(okm), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
 //! ```
 
-use std::{clone::Clone, error::Error, fmt::{self, Display, Formatter}, marker::PhantomData, option::Option::{self, None, Some}, result::Result::{self, Err, Ok}, vec::Vec};
+use std::{
+    clone::Clone,
+    error::Error,
+    fmt::{self, Display, Formatter},
+    marker::PhantomData,
+    option::Option::{self, None, Some},
+    result::Result::{self, Err, Ok},
+    vec::Vec,
+};
+
 use crate::{
-        Digest,
-        hmac::{Hmac, Mac},
-    };
+    Digest,
+    hmac::{Hmac, Mac},
+};
 
 /// The error returned when more output is asked for than HKDF gives (255
 /// times the hash's length).

@@ -1,5 +1,4 @@
-//! Authenticated encryption with associated data (AEAD), with the API of
-//! RustCrypto's `aead` crate.
+//! Authenticated encryption with associated data (AEAD).
 //!
 //! The ciphers ([`crate::aes_gcm`],
 //! [`crate::chacha20poly1305`]) are made with
@@ -9,9 +8,9 @@
 //! (a buffer and a detached tag). Decryption checks the tag: a modified
 //! ciphertext, associated data or nonce makes it fail.
 //!
-//! Keys, nonces and tags are byte slices (the crate uses fixed-size
-//! arrays); a key of the wrong length is an `InvalidLength`, a nonce of the
-//! wrong length an `Error`.
+//! Keys, nonces and tags are passed as byte slices; a key of the wrong
+//! length returns `InvalidLength`, and a nonce of the wrong length returns
+//! `Error`.
 //!
 //! # Security
 //!
@@ -72,8 +71,8 @@ use std::{
 /// The error of encryption or decryption: a nonce of the wrong length, or
 /// a ciphertext that does not authenticate.
 ///
-/// As the crate's, it has no detail, so that a failed decryption tells an
-/// attacker nothing.
+/// It carries no detail, so that a failed decryption tells an attacker
+/// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error;
 

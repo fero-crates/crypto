@@ -1,8 +1,9 @@
-//! X25519 Diffie-Hellman key agreement (RFC 7748), with the API of the
-//! `x25519-dalek` crate: [`StaticSecret`](crate::x25519::StaticSecret)
-//! (random or from bytes), the [`PublicKey`](crate::x25519::PublicKey)
-//! of a secret, and `diffie_hellman` with another's public key;
-//! [`x25519(k, u)`](crate::x25519::x25519) is the function itself.
+//! X25519 Diffie-Hellman key agreement (RFC 7748):
+//! [`StaticSecret`](crate::x25519::StaticSecret) (random or from bytes),
+//! [`PublicKey`](crate::x25519::PublicKey) derived from a secret, and
+//! `diffie_hellman` with a peer's public key;
+//! [`x25519(k, u)`](crate::x25519::x25519) provides the raw scalar
+//! multiplication function.
 //!
 //! # Security
 //!

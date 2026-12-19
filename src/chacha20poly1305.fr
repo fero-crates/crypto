@@ -1,8 +1,7 @@
-//! ChaCha20-Poly1305 (RFC 8439), authenticated encryption, with the API of
-//! RustCrypto's `chacha20poly1305` crate:
+//! ChaCha20-Poly1305 (RFC 8439) authenticated encryption:
 //! [`ChaCha20Poly1305`](crate::chacha20poly1305::ChaCha20Poly1305),
-//! a 32-byte key, 12-byte nonces and 16-byte tags, used through
-//! [`crate::aead`]'s traits; also the ChaCha20 and Poly1305
+//! using a 32-byte key, 12-byte nonces and 16-byte tags through
+//! [`crate::aead`]'s traits, along with the ChaCha20 and Poly1305
 //! primitives.
 //!
 //! Constant-time (additions, rotations, and xors; Poly1305 in 64-bit

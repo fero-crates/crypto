@@ -1,5 +1,5 @@
 //! The SHA-2 hash functions (FIPS 180-4): SHA-224, SHA-256, SHA-384 and
-//! SHA-512, as the `sha2` crate.
+//! SHA-512.
 //!
 //! They are used through the [`Digest`](crate::Digest) trait,
 //! re-exported here. On arm64 and amd64, SHA-256 uses the CPU's SHA
@@ -15,9 +15,10 @@
 //! assert_eq!(hex::encode(h), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 //! ```
 
+use std::{default::Default, io, result::Result::Ok, sync::LazyLock, vec::Vec};
+
 pub use super::Digest;
 use super::{BlockCore, Buffer, be32, be64, debug_on, push_be32, push_be64};
-use std::{default::Default, io, result::Result::Ok, sync::LazyLock, vec::Vec};
 
 static K256: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

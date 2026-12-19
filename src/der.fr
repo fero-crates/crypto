@@ -168,7 +168,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A reader over the contents of the next element, which must have
-    /// tag (as cryptobyte's ReadASN1 into a String).
+    /// `tag`.
     pub fn read_nested(&mut self, tag: u8) -> Option<Reader<'a>> {
         let c = self.read(tag)?;
         Some(Reader::new(c))

@@ -1,5 +1,5 @@
-//! HMAC (RFC 2104), a message authentication code over any hash, as the
-//! `hmac` crate.
+//! HMAC (RFC 2104), a message authentication code over any
+//! [`Digest`](crate::Digest).
 //!
 //! # Security
 //!
@@ -30,7 +30,6 @@
 //! assert!(check.verify_slice(&tag).is_ok());
 //! ```
 
-use super::{Digest, subtle::constant_time_eq};
 use std::{
     clone::Clone,
     convert::AsRef,
@@ -42,10 +41,12 @@ use std::{
     vec::Vec,
 };
 
+use super::{Digest, subtle::constant_time_eq};
+
 /// The error returned when a key is not accepted.
 ///
-/// HMAC takes keys of any length and never returns it; the type exists for
-/// the crate's signatures.
+/// HMAC takes keys of any length and never returns this error; the type
+/// exists for uniform [`Mac`] trait signatures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidLength;
 
@@ -69,15 +70,15 @@ impl Display for MacError {
 
 impl Error for MacError {}
 
-/// A message authentication code (RustCrypto's `Mac`).
+/// A message authentication code.
 ///
 /// # Examples
 ///
 /// ```
 /// use crypto::{
-///         hmac::{Hmac, Mac},
-///         sha1::Sha1,
-///     };
+///     hmac::{Hmac, Mac},
+///     sha1::Sha1,
+/// };
 /// use hex;
 ///
 /// let mac = Hmac::<Sha1>::new_from_slice(b"key")
