@@ -78,7 +78,7 @@ fn against_go() {
                         .iter()
                         .map(|c: &Certificate| -> String { name_of(&all, c) })
                         .collect();
-                    s.push_str(" ");
+                    s.push(' ');
                     s.push_str(names.join(">").as_str());
                 }
                 s

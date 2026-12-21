@@ -49,6 +49,7 @@ const SQRT_M1: Fe = Fe {
 
 // x0*y0 + ... + x4*y4 as (lo, hi) words.
 #[inline(always)]
+#[allow(too_many_arguments)]
 fn mac5(
     x0: u64,
     y0: u64,
@@ -545,9 +546,7 @@ pub fn x25519(k: &[u8], u: &[u8]) -> [u8; 32] {
         std::panic::panic!("x25519: k and u are 32 bytes");
     }
     let mut s: [u8; 32] = [0; 32];
-    for i in 0..32 {
-        s[i] = k[i];
-    }
+    s.copy_from_slice(k);
     s[0] = s[0] & 248;
     s[31] = s[31] & 127;
     s[31] = s[31] | 64;
@@ -640,9 +639,7 @@ impl StaticSecret {
     /// If `b` is shorter than 32 bytes.
     pub fn from_bytes(b: &[u8]) -> StaticSecret {
         let mut k: [u8; 32] = [0; 32];
-        for i in 0..32 {
-            k[i] = b[i];
-        }
+        k.copy_from_slice(&b[..32]);
         StaticSecret { k }
     }
 
@@ -677,9 +674,7 @@ impl PublicKey {
     /// If `b` is shorter than 32 bytes.
     pub fn from_bytes(b: &[u8]) -> PublicKey {
         let mut u: [u8; 32] = [0; 32];
-        for i in 0..32 {
-            u[i] = b[i];
-        }
+        u.copy_from_slice(&b[..32]);
         PublicKey { u }
     }
 

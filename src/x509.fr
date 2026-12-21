@@ -570,7 +570,7 @@ impl Display for Name {
 /// assert_eq!(cert.dns_names().len(), 2);
 /// assert_eq!(cert.dns_names()[1].as_str(), "*.example.org");
 /// assert_eq!(cert.ip_addresses().len(), 2);
-/// assert_eq!(&cert.ext_key_usage()[0], &ExtKeyUsage::ServerAuth);
+/// assert_eq!(cert.ext_key_usage()[0], ExtKeyUsage::ServerAuth);
 /// assert!(!cert.is_ca());
 /// assert!(cert.verify_hostname("www.example.org").is_ok());
 /// ```
@@ -628,19 +628,19 @@ impl Certificate {
         let mut outer = Reader::new(der);
         let mut cert = outer
             .read_nested(der::SEQUENCE)
-            .ok_or(bad("malformed certificate"))?;
+            .ok_or_else(|| bad("malformed certificate"))?;
         if !outer.is_empty() {
             return Err(bad("trailing data after certificate"));
         }
         let raw_tbs = cert
             .read_element(der::SEQUENCE)
-            .ok_or(bad("malformed tbs certificate"))?;
+            .ok_or_else(|| bad("malformed tbs certificate"))?;
         let outer_alg = cert
             .read_element(der::SEQUENCE)
-            .ok_or(bad("malformed signature algorithm identifier"))?;
+            .ok_or_else(|| bad("malformed signature algorithm identifier"))?;
         let signature = cert
             .read_bytes_bit_string()
-            .ok_or(bad("malformed signature"))?;
+            .ok_or_else(|| bad("malformed signature"))?;
         if !cert.is_empty() {
             return Err(bad("malformed certificate"));
         }
@@ -1074,20 +1074,20 @@ pub fn parse_pkcs8_private_key(der_bytes: &[u8]) -> Result<PrivateKey, Error> {
     let mut top = Reader::new(der_bytes);
     let mut r = top
         .read_nested(der::SEQUENCE)
-        .ok_or(key_err("malformed PKCS#8 private key"))?;
+        .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
     if r.read_i64() != Some(0) {
         return Err(key_err("unsupported PKCS#8 version"));
     }
     let mut alg = r
         .read_nested(der::SEQUENCE)
-        .ok_or(key_err("malformed PKCS#8 private key"))?;
+        .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
     let oid = der::oid_string(
         alg.read_oid()
-            .ok_or(key_err("malformed PKCS#8 private key"))?,
+            .ok_or_else(|| key_err("malformed PKCS#8 private key"))?,
     );
     let inner = r
         .read(der::OCTET_STRING)
-        .ok_or(key_err("malformed PKCS#8 private key"))?;
+        .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
     if oid == "1.2.840.113549.1.1.1" {
         return Ok(PrivateKey::Rsa(parse_pkcs1_private_key(inner)?));
     }
@@ -1106,7 +1106,7 @@ pub fn parse_pkcs8_private_key(der_bytes: &[u8]) -> Result<PrivateKey, Error> {
         let mut ir = Reader::new(inner);
         let seed = ir
             .read(der::OCTET_STRING)
-            .ok_or(key_err("x509: invalid Ed25519 private key: malformed"))?;
+            .ok_or_else(|| key_err("x509: invalid Ed25519 private key: malformed"))?;
         if seed.len() != 32 {
             return Err(Error::Parse(
                 format!("x509: invalid Ed25519 private key length: {}", seed.len()),
@@ -1136,17 +1136,26 @@ pub fn parse_ec_private_key(der_bytes: &[u8]) -> Result<PrivateKey, Error> {
 // A SEC 1 ECPrivateKey: SEQUENCE { version 1, privateKey OCTET STRING,
 // [0] curve OID, [1] publicKey } (the curve given outside or in [0]).
 fn ec_key(der_bytes: &[u8], curve: &str) -> Result<PrivateKey, Error> {
-    let bad = key_err("malformed EC private key");
     let mut top = Reader::new(der_bytes);
-    let mut r = top.read_nested(der::SEQUENCE).ok_or(bad.clone())?;
+    let mut r = top
+        .read_nested(der::SEQUENCE)
+        .ok_or_else(|| key_err("malformed EC private key"))?;
     if r.read_i64() != Some(1) {
         return Err(key_err("unknown EC private key version"));
     }
-    let d = r.read(der::OCTET_STRING).ok_or(bad.clone())?;
+    let d = r
+        .read(der::OCTET_STRING)
+        .ok_or_else(|| key_err("malformed EC private key"))?;
     let mut c = curve.to_string();
-    if let Some(params) = r.read_optional(der::context(0)).ok_or(bad.clone())? {
+    if let Some(params) = r
+        .read_optional(der::context(0))
+        .ok_or_else(|| key_err("malformed EC private key"))?
+    {
         let mut pr = Reader::new(params);
-        c = der::oid_string(pr.read_oid().ok_or(bad.clone())?);
+        c = der::oid_string(
+            pr.read_oid()
+                .ok_or_else(|| key_err("malformed EC private key"))?,
+        );
     }
     if c == "1.2.840.10045.3.1.7" {
         return Ok(PrivateKey::P256(
@@ -1192,47 +1201,51 @@ fn parse_tbs<'a>(raw_tbs: &'a [u8]) -> Result<(Certificate, &'a [u8]), Error> {
     let mut t0 = Reader::new(raw_tbs);
     let mut tbs = t0
         .read_nested(der::SEQUENCE)
-        .ok_or(bad("malformed tbs certificate"))?;
+        .ok_or_else(|| bad("malformed tbs certificate"))?;
     let mut version = 1i64;
     if tbs.peek_tag() == Some(der::context(0)) {
         let mut v = tbs
             .read_nested(der::context(0))
-            .ok_or(bad("malformed version"))?;
-        version = v.read_i64().ok_or(bad("malformed version"))? + 1;
+            .ok_or_else(|| bad("malformed version"))?;
+        version = v.read_i64().ok_or_else(|| bad("malformed version"))? + 1;
         if !v.is_empty() || version < 1 || version > 3 {
             return Err(bad("invalid version"));
         }
     }
     let serial = tbs
         .read_integer_bytes()
-        .ok_or(bad("malformed serial number"))?;
+        .ok_or_else(|| bad("malformed serial number"))?;
     let alg = tbs
         .read_element(der::SEQUENCE)
-        .ok_or(bad("malformed signature algorithm identifier"))?;
+        .ok_or_else(|| bad("malformed signature algorithm identifier"))?;
     let raw_issuer = tbs
         .read_element(der::SEQUENCE)
-        .ok_or(bad("malformed issuer"))?;
+        .ok_or_else(|| bad("malformed issuer"))?;
     let mut validity = tbs
         .read_nested(der::SEQUENCE)
-        .ok_or(bad("malformed validity"))?;
-    let not_before = validity.read_time().ok_or(bad("malformed validity"))?;
-    let not_after = validity.read_time().ok_or(bad("malformed validity"))?;
+        .ok_or_else(|| bad("malformed validity"))?;
+    let not_before = validity
+        .read_time()
+        .ok_or_else(|| bad("malformed validity"))?;
+    let not_after = validity
+        .read_time()
+        .ok_or_else(|| bad("malformed validity"))?;
     if !validity.is_empty() {
         return Err(bad("malformed validity"));
     }
     let raw_subject = tbs
         .read_element(der::SEQUENCE)
-        .ok_or(bad("malformed subject"))?;
+        .ok_or_else(|| bad("malformed subject"))?;
     let raw_spki = tbs
         .read_element(der::SEQUENCE)
-        .ok_or(bad("malformed spki"))?;
+        .ok_or_else(|| bad("malformed spki"))?;
     tbs.skip_optional(der::context_primitive(1))
-        .ok_or(bad("malformed issuerUniqueID"))?;
+        .ok_or_else(|| bad("malformed issuerUniqueID"))?;
     tbs.skip_optional(der::context_primitive(2))
-        .ok_or(bad("malformed subjectUniqueID"))?;
-    let issuer = parse_name(raw_issuer).ok_or(bad("malformed issuer"))?;
-    let subject = parse_name(raw_subject).ok_or(bad("malformed subject"))?;
-    let (key_alg, key) = parse_spki(raw_spki).ok_or(bad("malformed spki"))?;
+        .ok_or_else(|| bad("malformed subjectUniqueID"))?;
+    let issuer = parse_name(raw_issuer).ok_or_else(|| bad("malformed issuer"))?;
+    let subject = parse_name(raw_subject).ok_or_else(|| bad("malformed subject"))?;
+    let (key_alg, key) = parse_spki(raw_spki).ok_or_else(|| bad("malformed spki"))?;
     let mut c = Certificate {
         raw: Vec::new(),
         raw_tbs: Vec::new(),
@@ -1270,10 +1283,10 @@ fn parse_tbs<'a>(raw_tbs: &'a [u8]) -> Result<(Certificate, &'a [u8]), Error> {
         }
         let mut e = tbs
             .read_nested(der::context(3))
-            .ok_or(bad("malformed extensions"))?;
+            .ok_or_else(|| bad("malformed extensions"))?;
         let exts = e
             .read_nested(der::SEQUENCE)
-            .ok_or(bad("malformed extensions"))?;
+            .ok_or_else(|| bad("malformed extensions"))?;
         if !e.is_empty() {
             return Err(bad("malformed extensions"));
         }
@@ -1335,10 +1348,7 @@ fn decode_string(tag: u8, v: &[u8]) -> Option<String> {
         if !units.is_empty() && units[units.len() - 1] == 0 {
             units.pop();
         }
-        return match String::from_utf16(units.as_slice()) {
-            Ok(t) => Some(t),
-            Err(_) => None,
-        };
+        return String::from_utf16(units.as_slice()).ok();
     } else if tag == der::UNIVERSAL_STRING {
         if v.len() % 4 != 0 {
             return None;
@@ -1551,17 +1561,20 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
     while !exts.is_empty() {
         let mut e = exts
             .read_nested(der::SEQUENCE)
-            .ok_or(bad("malformed extension"))?;
-        let oid = der::oid_string(e.read_oid().ok_or(bad("malformed extension OID field"))?);
+            .ok_or_else(|| bad("malformed extension"))?;
+        let oid = der::oid_string(
+            e.read_oid()
+                .ok_or_else(|| bad("malformed extension OID field"))?,
+        );
         let critical = if e.peek_tag() == Some(der::BOOLEAN) {
             e.read_bool()
-                .ok_or(bad("malformed extension critical field"))?
+                .ok_or_else(|| bad("malformed extension critical field"))?
         } else {
             false
         };
         let value = e
             .read(der::OCTET_STRING)
-            .ok_or(bad("malformed extension value field"))?;
+            .ok_or_else(|| bad("malformed extension value field"))?;
         if !e.is_empty() {
             return Err(bad("malformed extension"));
         }
@@ -1574,7 +1587,9 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
         let handled = match oid.as_str() {
             "2.5.29.15" => {
                 let mut r = Reader::new(value);
-                let (bits, unused) = r.read_bit_string().ok_or(bad("invalid key usage"))?;
+                let (bits, unused) = r
+                    .read_bit_string()
+                    .ok_or_else(|| bad("invalid key usage"))?;
                 let n = 8 * bits.len() - unused as usize;
                 let mut usage = 0u16;
                 let mut i = 0;
@@ -1591,12 +1606,16 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
                 let mut r0 = Reader::new(value);
                 let mut r = r0
                     .read_nested(der::SEQUENCE)
-                    .ok_or(bad("invalid basic constraints"))?;
+                    .ok_or_else(|| bad("invalid basic constraints"))?;
                 if r.peek_tag() == Some(der::BOOLEAN) {
-                    c.is_ca = r.read_bool().ok_or(bad("invalid basic constraints"))?;
+                    c.is_ca = r
+                        .read_bool()
+                        .ok_or_else(|| bad("invalid basic constraints"))?;
                 }
                 if r.peek_tag() == Some(der::INTEGER) {
-                    let n = r.read_i64().ok_or(bad("invalid basic constraints"))?;
+                    let n = r
+                        .read_i64()
+                        .ok_or_else(|| bad("invalid basic constraints"))?;
                     if n < 0 {
                         return Err(bad("invalid basic constraints"));
                     }
@@ -1609,7 +1628,7 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
                 true
             }
             "2.5.29.17" => {
-                parse_san(c, value).ok_or(bad("invalid subject alternative names"))?;
+                parse_san(c, value).ok_or_else(|| bad("invalid subject alternative names"))?;
                 c.raw_san = Some(value.to_vec());
                 true
             }
@@ -1617,9 +1636,11 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
                 let mut r0 = Reader::new(value);
                 let mut r = r0
                     .read_nested(der::SEQUENCE)
-                    .ok_or(bad("invalid extended key usages"))?;
+                    .ok_or_else(|| bad("invalid extended key usages"))?;
                 while !r.is_empty() {
-                    let o = r.read_oid().ok_or(bad("invalid extended key usages"))?;
+                    let o = r
+                        .read_oid()
+                        .ok_or_else(|| bad("invalid extended key usages"))?;
                     c.ext_key_usage
                         .push(ext_key_usage_of(der::oid_string(o).as_str()));
                 }
@@ -1629,7 +1650,7 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
                 let mut r = Reader::new(value);
                 c.subject_key_id = r
                     .read(der::OCTET_STRING)
-                    .ok_or(bad("invalid subject key identifier"))?
+                    .ok_or_else(|| bad("invalid subject key identifier"))?
                     .to_vec();
                 true
             }
@@ -1637,10 +1658,10 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
                 let mut r0 = Reader::new(value);
                 let mut r = r0
                     .read_nested(der::SEQUENCE)
-                    .ok_or(bad("invalid authority key identifier"))?;
+                    .ok_or_else(|| bad("invalid authority key identifier"))?;
                 if let Some(id) = r
                     .read_optional(der::context_primitive(0))
-                    .ok_or(bad("invalid authority key identifier"))?
+                    .ok_or_else(|| bad("invalid authority key identifier"))?
                 {
                     c.authority_key_id = id.to_vec();
                 }
@@ -1648,7 +1669,7 @@ fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(),
             }
             "2.5.29.30" => {
                 let (nc, unhandled) =
-                    parse_name_constraints(value).ok_or(bad("invalid name constraints"))?;
+                    parse_name_constraints(value).ok_or_else(|| bad("invalid name constraints"))?;
                 c.constraints = Some(nc);
                 !unhandled
             }
@@ -1756,10 +1777,8 @@ fn check_signature(
             // (Go: the key must be Ed25519, the signature over the data.)
             return match key {
                 PublicKey::Ed25519(k) => {
-                    let ok = match ed25519::Signature::from_slice(sig) {
-                        Ok(s) => k.verify(signed, &s).is_ok(),
-                        Err(_) => false,
-                    };
+                    let ok = ed25519::Signature::from_slice(sig)
+                        .is_ok_and(|s| k.verify(signed, &s).is_ok());
                     if ok {
                         Ok(())
                     } else {
@@ -1957,10 +1976,9 @@ pub struct VerifyOptions {
 }
 
 fn unix_now() -> i64 {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
-        Err(_) => 0,
-    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 // "YYYY-MM-DDTHH:MM:SSZ" of Unix seconds (civil_from_days).
@@ -2041,10 +2059,7 @@ fn ip_in(ip: &[u8], net: &(Vec<u8>, Vec<u8>)) -> bool {
 
 // The name without its first label ("" if it has one label).
 fn trim_first_label(s: &str) -> &str {
-    match s.find('.') {
-        Some(i) => &s[i + 1..],
-        None => "",
-    }
+    s.find('.').map_or("", |i| &s[i + 1..])
 }
 
 // Whether one of the constraints takes name; which one.

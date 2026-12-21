@@ -1,6 +1,6 @@
 [package]
 name = "crypto"
-version = "0.1.4"
+version = "0.1.5"
 description = "Pure-Fero cryptography: SHA-2, HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519, P-256, RSA, and X.509"
 license = "MIT"
 repository = "https://github.com/fero-crates/crypto"

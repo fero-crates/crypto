@@ -346,9 +346,7 @@ impl Poly1305 {
     fn finish(&mut self) -> Vec<u8> {
         if self.n > 0 {
             let mut b: [u8; 16] = [0; 16];
-            for i in 0..self.n {
-                b[i] = self.buf[i];
-            }
+            b[..self.n].copy_from_slice(&self.buf[..self.n]);
             b[self.n] = 1;
             self.blocks(&b, 0, 1, 0);
         }

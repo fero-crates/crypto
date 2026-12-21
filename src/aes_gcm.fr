@@ -64,6 +64,7 @@ fn aes_ctr_xor(xk: *const u8, rounds: usize, ctr: *mut u8, src: *const u8, dst: 
 
 // Counter mode and GHASH together, eight blocks at a time.
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[allow(too_many_arguments)]
 #[asm]
 fn gcm_crypt8(
     xk: *const u8,
@@ -318,9 +319,7 @@ impl AesGcm {
     // The counter block nonce || c.
     fn counter(nonce: &[u8], c: u32) -> [u8; 16] {
         let mut cb: [u8; 16] = [0; 16];
-        for i in 0..12 {
-            cb[i] = nonce[i];
-        }
+        cb[..12].copy_from_slice(&nonce[..12]);
         cb[12] = (c >> 24) as u8;
         cb[13] = (c >> 16) as u8;
         cb[14] = (c >> 8) as u8;
@@ -416,9 +415,7 @@ impl AesGcm {
         let rest = data.len() - 16 * full;
         if rest > 0 {
             let mut b: [u8; 16] = [0; 16];
-            for i in 0..rest {
-                b[i] = data[16 * full + i];
-            }
+            b[..rest].copy_from_slice(&data[16 * full..16 * full + rest]);
             hw_ghash(&self.hp, y, &b, 1);
         }
     }

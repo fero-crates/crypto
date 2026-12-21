@@ -108,10 +108,7 @@ impl Curve {
         if k.len() != self.size() {
             return false;
         }
-        match self.n.from_be(k) {
-            Some(v) => !self.n.is_zero(&v),
-            None => false,
-        }
+        self.n.from_be(k).is_some_and(|v| !self.n.is_zero(&v))
     }
 
     // k * G, uncompressed.

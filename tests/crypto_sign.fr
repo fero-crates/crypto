@@ -4,11 +4,12 @@
 // public halves; our ECDSA and PSS signatures verify, and fail for another
 // message.
 
-use crypto::Digest;
-use crypto::rsa::{Pkcs1v15Sign, Pss, RsaPublicKey};
-use crypto::sha2::{Sha256, Sha384};
-use crypto::x509::{self, PrivateKey};
-use crypto::{p256, p384};
+use crypto::{
+    Digest, p256, p384,
+    rsa::{Pkcs1v15Sign, Pss, RsaPublicKey},
+    sha2::{Sha256, Sha384},
+    x509::{self, PrivateKey},
+};
 use hex;
 
 const MSG: &[u8] = b"navi signs this";
@@ -28,7 +29,9 @@ fn rsa() {
     let public = RsaPublicKey::from_pkcs1_der(pem::parse(RSA_PUBLIC).unwrap().contents()).unwrap();
     assert!(k8.to_public_key().n() == public.n());
     let h = Sha256::digest(MSG);
-    let s = k8.sign(Pkcs1v15Sign::new::<Sha256>(), h.as_slice()).unwrap();
+    let s = k8
+        .sign(Pkcs1v15Sign::new::<Sha256>(), h.as_slice())
+        .unwrap();
     assert_eq!(hex::encode(&s), RSA_V15_SHA256.to_string());
     let h384 = Sha384::digest(MSG);
     assert_eq!(hex::encode(&k1.sign(Pkcs1v15Sign::new::<Sha384>(), h384.as_slice()).unwrap()), RSA_V15_SHA384.to_string());
@@ -45,7 +48,10 @@ fn rsa() {
 #[test]
 fn ecdsa() {
     // P-256: both encodings, the public key, Go's signature, ours.
-    let (a, b) = match (x509::parse_private_key_pem(P256_PKCS8.as_bytes()).unwrap(), x509::parse_private_key_pem(P256_SEC1.as_bytes()).unwrap()) {
+    let (a, b) = match (
+        x509::parse_private_key_pem(P256_PKCS8.as_bytes()).unwrap(),
+        x509::parse_private_key_pem(P256_SEC1.as_bytes()).unwrap(),
+    ) {
         (PrivateKey::P256(a), PrivateKey::P256(b)) => (a, b),
         _ => panic!("not P-256"),
     };
@@ -53,7 +59,8 @@ fn ecdsa() {
     let vk = a.verifying_key();
     assert_eq!(hex::encode(&vk.to_sec1_bytes()), P256_PUBLIC.to_string());
     let h = Sha256::digest(MSG);
-    let go_sig = p256::ecdsa::Signature::from_der(hex::decode(P256_SIG).unwrap().as_slice()).unwrap();
+    let go_sig =
+        p256::ecdsa::Signature::from_der(hex::decode(P256_SIG).unwrap().as_slice()).unwrap();
     assert!(vk.verify_prehash(h.as_slice(), &go_sig).is_ok());
     let mine = a.sign(MSG);
     assert!(vk.verify(MSG, &mine).is_ok());
@@ -61,7 +68,10 @@ fn ecdsa() {
     // DER round trip.
     assert!(p256::ecdsa::Signature::from_der(mine.to_der().as_slice()).unwrap() == mine);
     // P-384.
-    let (c, d) = match (x509::parse_private_key_pem(P384_PKCS8.as_bytes()).unwrap(), x509::parse_private_key_pem(P384_SEC1.as_bytes()).unwrap()) {
+    let (c, d) = match (
+        x509::parse_private_key_pem(P384_PKCS8.as_bytes()).unwrap(),
+        x509::parse_private_key_pem(P384_SEC1.as_bytes()).unwrap(),
+    ) {
         (PrivateKey::P384(c), PrivateKey::P384(d)) => (c, d),
         _ => panic!("not P-384"),
     };
@@ -190,4 +200,3 @@ OWDTWMLYMVVKrACNqTiuCxMd7mEIosY=
 const P384_PUBLIC: &str = "046d4a77e523f42c4f184c9f671b6a338f3bf9562b5559d53c40724c2c2468978cebc22c02c375d2f0bfe7cc2945a304426550b3f61217e0b1fec1db0762ffe9b1a0d5db6b14ad3398563960d358c2d831554aac008da938ae0b131dee6108a2c6";
 
 const P384_SIG: &str = "306402307e75c0cfd8d27a178b487ce0ea98c03810beea00b9b937067cf27870806b4d512b23559288c6de364d4d06ac83e9faec023072afe83f4c61f4184ad0171c82378084962beddad53dec1c119604d154db08d1c4daf7e5d99519a5554af03496821823";
-

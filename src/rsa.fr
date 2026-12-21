@@ -716,10 +716,7 @@ impl SignatureScheme for Pss {
         }
         let em_bits = key.public.m.bits() - 1;
         let em_len = (em_bits + 7) / 8;
-        let s_len = match self.salt_len {
-            Some(n) => n,
-            None => h_len,
-        };
+        let s_len = self.salt_len.unwrap_or(h_len);
         if em_len < h_len + s_len + 2 {
             return Err(Error::InvalidKey);
         }
