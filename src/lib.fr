@@ -53,35 +53,49 @@
 //! assert_eq!(hex::encode(&tag), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
 //! ```
 
+#[cfg(feature = "aead")]
 pub mod aead;
+#[cfg(feature = "aes")]
 pub mod aes;
+#[cfg(feature = "aes-gcm")]
 pub mod aes_gcm;
+#[cfg(feature = "chacha20poly1305")]
 pub mod chacha20poly1305;
+#[cfg(feature = "der")]
 pub mod der;
+#[cfg(feature = "ec")]
 pub mod ec;
+#[cfg(feature = "ed25519")]
 pub mod ed25519;
+#[cfg(feature = "hkdf")]
 pub mod hkdf;
+#[cfg(feature = "hmac")]
 pub mod hmac;
+#[cfg(feature = "md5")]
 pub mod md5;
+#[cfg(feature = "nat")]
 pub mod nat;
+#[cfg(feature = "ec")]
 pub(crate) mod nistec_p256;
+#[cfg(feature = "ec")]
 pub(crate) mod nistec_p384;
+#[cfg(feature = "p256")]
 pub mod p256;
+#[cfg(feature = "p384")]
 pub mod p384;
+#[cfg(feature = "rsa")]
 pub mod rsa;
+#[cfg(feature = "sha1")]
 pub mod sha1;
+#[cfg(feature = "sha2")]
 pub mod sha2;
 pub mod subtle;
+#[cfg(feature = "x509")]
 pub mod x509;
+#[cfg(feature = "x25519")]
 pub mod x25519;
 
-use std::{
-    clone::Clone,
-    convert::AsRef,
-    marker::Sized,
-    result::Result::{Err, Ok},
-    vec::Vec,
-};
+use std::{clone::Clone, convert::AsRef, marker::Sized, vec::Vec};
 
 /// A cryptographic hash function.
 ///
@@ -227,6 +241,7 @@ pub trait Digest: Clone + Sized {
 // --- Merkle-Damgard block buffering shared by the hashes ---------------------
 
 /// A compression function over blocks of BLOCK_SIZE bytes.
+#[cfg(any(feature = "md5", feature = "sha1", feature = "sha2"))]
 pub(crate) trait BlockCore {
     const BLOCK: usize;
     /// Compresses n whole blocks of data starting at at.
@@ -235,6 +250,7 @@ pub(crate) trait BlockCore {
 
 /// The state of a hash: its compression function, a partial block and
 /// the length so far. Plain values throughout, so copies are independent.
+#[cfg(any(feature = "md5", feature = "sha1", feature = "sha2"))]
 #[derive(Clone)]
 pub(crate) struct Buffer<C: BlockCore> {
     pub(crate) core: C,
@@ -243,6 +259,7 @@ pub(crate) struct Buffer<C: BlockCore> {
     total: u64,
 }
 
+#[cfg(any(feature = "md5", feature = "sha1", feature = "sha2"))]
 impl<C: BlockCore> Buffer<C> {
     pub(crate) fn new(core: C) -> Buffer<C> {
         Buffer {
@@ -320,26 +337,36 @@ impl<C: BlockCore> Buffer<C> {
 // --- Byte order helpers shared by crypto modules -----------------------------
 
 /// The big-endian u32 at b[i..i + 4].
+#[cfg(any(
+    feature = "sha1",
+    feature = "sha2",
+    feature = "aes",
+    feature = "aes-gcm"
+))]
 pub(crate) fn be32(b: &[u8], i: usize) -> u32 {
     (b[i] as u32) << 24 | (b[i + 1] as u32) << 16 | (b[i + 2] as u32) << 8 | b[i + 3] as u32
 }
 
 /// The little-endian u32 at b[i..i + 4].
+#[cfg(any(feature = "md5", feature = "chacha20poly1305", feature = "x25519"))]
 pub(crate) fn le32(b: &[u8], i: usize) -> u32 {
     (b[i + 3] as u32) << 24 | (b[i + 2] as u32) << 16 | (b[i + 1] as u32) << 8 | b[i] as u32
 }
 
 /// The big-endian u64 at b[i..i + 8].
+#[cfg(any(feature = "sha2", feature = "aes-gcm"))]
 pub(crate) fn be64(b: &[u8], i: usize) -> u64 {
     (be32(b, i) as u64) << 32 | be32(b, i + 4) as u64
 }
 
 /// The little-endian u64 at b[i..i + 8].
+#[cfg(any(feature = "chacha20poly1305", feature = "x25519"))]
 pub(crate) fn le64(b: &[u8], i: usize) -> u64 {
     le32(b, i) as u64 | (le32(b, i + 4) as u64) << 32
 }
 
 /// Writes v big-endian at b[i..i + 4].
+#[cfg(any(feature = "aes", feature = "aes-gcm"))]
 pub(crate) fn put_be32(b: &mut [u8], i: usize, v: u32) {
     b[i] = (v >> 24) as u8;
     b[i + 1] = (v >> 16) as u8;
@@ -348,11 +375,13 @@ pub(crate) fn put_be32(b: &mut [u8], i: usize, v: u32) {
 }
 
 /// Writes v big-endian at b[i..i + 8].
+#[cfg(feature = "aes-gcm")]
 pub(crate) fn put_be64(b: &mut [u8], i: usize, v: u64) {
     put_be32(b, i, (v >> 32) as u32);
     put_be32(b, i + 4, v as u32);
 }
 
+#[cfg(any(feature = "sha1", feature = "sha2"))]
 pub(crate) fn push_be32(out: &mut Vec<u8>, v: u32) {
     out.push((v >> 24) as u8);
     out.push((v >> 16) as u8);
@@ -360,6 +389,7 @@ pub(crate) fn push_be32(out: &mut Vec<u8>, v: u32) {
     out.push(v as u8);
 }
 
+#[cfg(feature = "md5")]
 pub(crate) fn push_le32(out: &mut Vec<u8>, v: u32) {
     out.push(v as u8);
     out.push((v >> 8) as u8);
@@ -367,12 +397,14 @@ pub(crate) fn push_le32(out: &mut Vec<u8>, v: u32) {
     out.push((v >> 24) as u8);
 }
 
+#[cfg(feature = "sha2")]
 pub(crate) fn push_be64(out: &mut Vec<u8>, v: u64) {
     push_be32(out, (v >> 32) as u32);
     push_be32(out, v as u32);
 }
 
 /// Whether the switch `name` is on in `FERO_DEBUG` (given, not as `"0"`).
+#[cfg(any(feature = "sha2", feature = "aes"))]
 pub(crate) fn debug_on(name: &str) -> bool {
     let all = match std::env::var("FERO_DEBUG") {
         Ok(s) => s,
