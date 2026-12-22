@@ -1386,9 +1386,8 @@ pub(crate) fn verify(q: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
     let w = sc_inv(&sc_to_mont(&sl));
     let u1 = sc_from_mont(&sc_mul(&e, &w));
     let u2 = sc_from_mont(&sc_mul(&sc_to_mont(&rl), &w));
-    let x = match mul2_x(limbs_to_be(&u1).as_slice(), limbs_to_be(&u2).as_slice(), q) {
-        Some(x) => x,
-        None => return false,
+    let Some(x) = mul2_x(limbs_to_be(&u1).as_slice(), limbs_to_be(&u2).as_slice(), q) else {
+        return false;
     };
     let (xl, _) = sc_limbs(x.as_slice());
     let xr = sc_reduce(&xl);

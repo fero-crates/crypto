@@ -406,9 +406,8 @@ pub(crate) fn push_be64(out: &mut Vec<u8>, v: u64) {
 /// Whether the switch `name` is on in `FERO_DEBUG` (given, not as `"0"`).
 #[cfg(any(feature = "sha2", feature = "aes"))]
 pub(crate) fn debug_on(name: &str) -> bool {
-    let all = match std::env::var("FERO_DEBUG") {
-        Ok(s) => s,
-        Err(_) => return false,
+    let Ok(all) = std::env::var("FERO_DEBUG") else {
+        return false;
     };
     let b = all.as_bytes();
     let target = name.as_bytes();

@@ -48,12 +48,11 @@ fn rsa() {
 #[test]
 fn ecdsa() {
     // P-256: both encodings, the public key, Go's signature, ours.
-    let (a, b) = match (
+    let (PrivateKey::P256(a), PrivateKey::P256(b)) = (
         x509::parse_private_key_pem(P256_PKCS8.as_bytes()).unwrap(),
         x509::parse_private_key_pem(P256_SEC1.as_bytes()).unwrap(),
-    ) {
-        (PrivateKey::P256(a), PrivateKey::P256(b)) => (a, b),
-        _ => panic!("not P-256"),
+    ) else {
+        panic!("not P-256");
     };
     assert!(a.to_bytes() == b.to_bytes());
     let vk = a.verifying_key();
@@ -68,12 +67,11 @@ fn ecdsa() {
     // DER round trip.
     assert!(p256::ecdsa::Signature::from_der(mine.to_der().as_slice()).unwrap() == mine);
     // P-384.
-    let (c, d) = match (
+    let (PrivateKey::P384(c), PrivateKey::P384(d)) = (
         x509::parse_private_key_pem(P384_PKCS8.as_bytes()).unwrap(),
         x509::parse_private_key_pem(P384_SEC1.as_bytes()).unwrap(),
-    ) {
-        (PrivateKey::P384(c), PrivateKey::P384(d)) => (c, d),
-        _ => panic!("not P-384"),
+    ) else {
+        panic!("not P-384");
     };
     assert!(c.to_bytes() == d.to_bytes());
     let vk3 = c.verifying_key();

@@ -770,9 +770,8 @@ impl VerifyingKey {
         if (s[31] & 224) != 0 {
             return Err(SignatureError);
         }
-        let a = match decode(&self.b) {
-            Some(a) => a,
-            None => return Err(SignatureError),
+        let Some(a) = decode(&self.b) else {
+            return Err(SignatureError);
         };
         // S < L (canonical).
         let l = LazyLock::force(&L);

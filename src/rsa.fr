@@ -454,9 +454,8 @@ impl RsaPrivateKey {
     // m^d mod n by the CRT (Garner): m1 = m^dP mod p, m2 = m^dQ mod q,
     // h = qInv (m1 - m2) mod p, m2 + h q. None without the CRT values.
     fn crt_op(&self, m: &[u8]) -> Option<Vec<u64>> {
-        let crt = match &self.crt {
-            Some(c) => c,
-            None => return None,
+        let Some(crt) = &self.crt else {
+            return None;
         };
         let (p, q) = (&crt.p, &crt.q);
         let cp = p.reduce_wide(m)?;

@@ -1439,9 +1439,8 @@ fn pss_params(hash_oid_last: u8, salt: u8) -> Vec<u8> {
 
 fn signature_algorithm(raw: &[u8]) -> SignatureAlgorithm {
     let mut r0 = Reader::new(raw);
-    let mut r = match r0.read_nested(der::SEQUENCE) {
-        Some(r) => r,
-        None => return SignatureAlgorithm::Unknown,
+    let Some(mut r) = r0.read_nested(der::SEQUENCE) else {
+        return SignatureAlgorithm::Unknown;
     };
     let oid = match r.read_oid() {
         Some(o) => der::oid_string(o),
@@ -2416,9 +2415,8 @@ impl CertPool {
     /// added (blocks that are not certificates or fail to parse are
     /// skipped).
     pub fn append_certs_from_pem(&mut self, pem: &[u8]) -> bool {
-        let blocks = match pem::parse_many(pem) {
-            Ok(b) => b,
-            Err(_) => return false,
+        let Ok(blocks) = pem::parse_many(pem) else {
+            return false;
         };
         let mut any = false;
         for p in blocks.iter() {
@@ -2598,14 +2596,12 @@ fn load_system_roots() -> Result<CertPool, String> {
         }
     }
     for d in dirs.iter() {
-        let entries = match std::fs::read_dir(d.as_str()) {
-            Ok(e) => e,
-            Err(_) => continue,
+        let Ok(entries) = std::fs::read_dir(d.as_str()) else {
+            continue;
         };
         for ent in entries {
-            let ent = match ent {
-                Ok(e) => e,
-                Err(_) => continue,
+            let Ok(ent) = ent else {
+                continue;
             };
             // (Links within the directory are the same certificates by
             // their hashes, as Go's readUniqueDirectoryEntries.)
