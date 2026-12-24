@@ -188,7 +188,7 @@ pub trait AeadInPlace {
     ///
     /// A nonce must never be used twice with the same key: that reveals the
     /// xor of the two plaintexts and lets an attacker forge messages. Use a
-    /// counter, or random nonces from [`rand::rngs::OsRng`] for at most
+    /// counter, or random nonces from `rand::rngs::OsRng` for at most
     /// about 2<sup>32</sup> messages per key.
     fn encrypt_in_place_detached(
         &self,
@@ -228,7 +228,7 @@ pub trait Aead {
     ///
     /// A nonce must never be used twice with the same key: that reveals the
     /// xor of the two plaintexts and lets an attacker forge messages. Use a
-    /// counter, or random nonces from [`rand::rngs::OsRng`] for at most
+    /// counter, or random nonces from `rand::rngs::OsRng` for at most
     /// about 2<sup>32</sup> messages per key.
     ///
     /// # Examples

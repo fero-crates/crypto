@@ -6,7 +6,7 @@
 //! ([`crate::x509::parse_private_key_pem`]), and verifies a chain from
 //! a leaf certificate through intermediates to a trusted root, for a host name
 //! and a key usage ([`crate::x509::Certificate::verify`]). It is what
-//! [`std::tls`] checks servers' (and clients') certificates with.
+//! `std::tls` checks servers' (and clients') certificates with.
 //!
 //! Certificate fields are exposed as methods, and timestamps are
 //! represented as seconds since the Unix epoch.
@@ -131,7 +131,7 @@ use crate::{
 /// Why a certificate could not be parsed or verified.
 ///
 /// Each variant represents a specific parsing or verification failure, with
-/// a human-readable [`Display`] message.
+/// a human-readable `Display` message.
 ///
 /// # Examples
 ///
@@ -264,7 +264,7 @@ fn bad(what: &str) -> Error {
 
 /// How a certificate is signed.
 ///
-/// [`Display`] formats standard algorithm names (`"SHA256-RSA"`,
+/// `Display` formats standard algorithm names (`"SHA256-RSA"`,
 /// `"ECDSA-SHA256"`, ...). Signatures with SHA-1 are refused as insecure
 /// ([`Error::InsecureAlgorithm`]).
 ///

@@ -854,7 +854,7 @@ impl SigningKey {
 
     /// Generates a key from 32 random bytes of `rng`, which should be a
     /// cryptographically secure generator such as
-    /// [`OsRng`](rand::rngs::OsRng).
+    /// `rand::rngs::OsRng`.
     pub fn generate<R: RngCore + ?Sized>(rng: &mut R) -> SigningKey {
         let mut seed: [u8; 32] = [0; 32];
         rng.fill_bytes(&mut seed);
