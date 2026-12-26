@@ -63,6 +63,7 @@ fn ghash_blocks(hp: *const u8, y: *mut u8, data: *const u8, n: usize);
 fn aes_ctr_xor(xk: *const u8, rounds: usize, ctr: *mut u8, src: *const u8, dst: *mut u8, n: usize);
 
 // Counter mode and GHASH together, eight blocks at a time.
+// Assembly kernel ABI passes all buffers, counters, and tables as register/stack args.
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[allow(too_many_arguments)]
 #[asm]
@@ -77,12 +78,6 @@ fn gcm_crypt8(
     y: *mut u8,
     dec: u64,
 );
-
-#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-const FUSED: bool = true;
-
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-const FUSED: bool = false;
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 fn hw_crypt8(
@@ -108,25 +103,10 @@ fn hw_crypt8(
     );
 }
 
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-fn hw_crypt8(
-    _k: &Key,
-    _ht: &[u8],
-    _ctr: &mut [u8],
-    _buf: &mut [u8],
-    _n: usize,
-    _y: &mut [u8],
-    _dec: bool,
-) {
-}
-
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 fn hw_ghash(hp: &[u8], y: &mut [u8], data: &[u8], n: usize) {
     ghash_blocks(hp.as_ptr(), y.as_mut_ptr(), data.as_ptr(), n);
 }
-
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-fn hw_ghash(_hp: &[u8], _y: &mut [u8], _data: &[u8], _n: usize) {}
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 fn hw_ctr(k: &Key, ctr: &mut [u8], buf: &mut [u8], n: usize) {
@@ -141,8 +121,11 @@ fn hw_ctr(k: &Key, ctr: &mut [u8], buf: &mut [u8], n: usize) {
     );
 }
 
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-fn hw_ctr(_k: &Key, _ctr: &mut [u8], _buf: &mut [u8], _n: usize) {}
+// NIST SP 800-38D section 5.2.1.1 limits:
+// plaintext <= (2^32 - 2) * 16 bytes so the 32-bit block counter (starting at 2) never wraps,
+// and AAD <= 2^61 - 1 bytes so bit-length encoding never overflows u64.
+const MAX_PLAINTEXT_LEN: u64 = 0x0000_000f_ffff_ffe0;
+const MAX_AAD_LEN: u64 = 0x1fff_ffff_ffff_ffff;
 
 /// AES-GCM with a key of any AES size (16, 24 or 32 bytes), used through
 /// [`crate::aead`]'s traits.
@@ -153,10 +136,22 @@ pub(crate) struct AesGcm {
     h1: u64,
     h0: u64,
     // H, H^2, ..., H^8 (for the assembly).
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     hp: [u8; 128],
     // gcm_crypt8's: H^8, ..., H bits reversed in each byte, each with its
     // halves xored.
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     ht: [u8; 256],
+}
+
+impl Drop for AesGcm {
+    fn drop(&mut self) {
+        unsafe {
+            std::ptr::write_volatile(&mut self.h1 as *mut u64, 0);
+            std::ptr::write_volatile(&mut self.h0 as *mut u64, 0);
+        }
+        self.zeroize_hw();
+    }
 }
 
 // The carry-less product of x and y, its low 64 bits (BearSSL's bmul64:
@@ -258,6 +253,15 @@ impl Ghash {
 }
 
 impl AesGcm {
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn zeroize_hw(&mut self) {
+        crate::zeroize_bytes(self.hp.as_mut_slice());
+        crate::zeroize_bytes(self.ht.as_mut_slice());
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn zeroize_hw(&mut self) {}
+
     /// Creates AES-GCM with a 16, 24 or 32-byte key.
     ///
     /// # Errors
@@ -268,7 +272,13 @@ impl AesGcm {
         let mut h: [u8; 16] = [0; 16];
         k.encrypt_block(&mut h);
         let (h1, h0) = (be64(&h, 0), be64(&h, 8));
+        Ok(AesGcm::finish_init(k, h1, h0))
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn finish_init(k: Key, h1: u64, h0: u64) -> AesGcm {
         let mut hp: [u8; 128] = [0; 128];
+        let mut ht: [u8; 256] = [0; 256];
         if k.hardware() {
             // H^(i+1) = H^i * H: GHASH of a zero block from Y = H^i.
             let mut g = Ghash { y1: h1, y0: h0 };
@@ -277,9 +287,6 @@ impl AesGcm {
                 put_be64(&mut hp, 16 * i + 8, g.y0);
                 g.update(h1, h0, &[0u8; 16]);
             }
-        }
-        let mut ht: [u8; 256] = [0; 256];
-        if k.hardware() {
             for i in 0..8 {
                 let src = 16 * (7 - i);
                 let mut j = 0;
@@ -294,18 +301,23 @@ impl AesGcm {
                 }
             }
         }
-        Ok(AesGcm {
+        AesGcm {
             key: k,
             h1,
             h0,
             hp,
             ht,
-        })
+        }
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn finish_init(k: Key, h1: u64, h0: u64) -> AesGcm {
+        AesGcm { key: k, h1, h0 }
     }
 
     /// The same with AES in software even with the CPU's instructions (to
     /// compare the two).
-    #[cfg(test)]
+    #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub(crate) fn software(&self) -> AesGcm {
         AesGcm {
             key: self.key.software(),
@@ -316,7 +328,19 @@ impl AesGcm {
         }
     }
 
+    /// The same with AES in software even with the CPU's instructions (to
+    /// compare the two).
+    #[cfg(all(test, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    pub(crate) fn software(&self) -> AesGcm {
+        AesGcm {
+            key: self.key.software(),
+            h1: self.h1,
+            h0: self.h0,
+        }
+    }
+
     // The counter block nonce || c.
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     fn counter(nonce: &[u8], c: u32) -> [u8; 16] {
         let mut cb: [u8; 16] = [0; 16];
         cb[..12].copy_from_slice(&nonce[..12]);
@@ -329,6 +353,7 @@ impl AesGcm {
 
     // buf ^= the key stream from the counter block cb on, on the CPU's
     // instructions (cb advanced past the whole blocks).
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     fn hw_ctr_from(&self, cb: &mut [u8; 16], buf: &mut [u8]) {
         let full = buf.len() / 16;
         hw_ctr(&self.key, cb.as_mut_slice(), buf, full);
@@ -342,34 +367,51 @@ impl AesGcm {
         }
     }
 
-    // Sealing or opening buf in one pass over it: the groups of
-    // eight blocks through gcm_crypt8, the rest as before; the tag.
-    fn fused(&self, nonce: &[u8], aad: &[u8], buf: &mut [u8], dec: bool) -> Vec<u8> {
+    // Sealing buf in one pass over it: the groups of eight blocks through
+    // gcm_crypt8, the rest as before; returns the tag.
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn try_fused_encrypt(&self, nonce: &[u8], aad: &[u8], buf: &mut [u8]) -> Option<Vec<u8>> {
+        if !self.key.hardware() {
+            return None;
+        }
         let len = buf.len();
         let mut y: [u8; 16] = [0; 16];
         self.hw_update(&mut y, aad);
         let mut cb = AesGcm::counter(nonce, 2);
         let n8 = len / 128;
-        hw_crypt8(&self.key, &self.ht, &mut cb, buf, n8, &mut y, dec);
+        hw_crypt8(&self.key, &self.ht, &mut cb, buf, n8, &mut y, false);
         {
             let rest = &mut buf[128 * n8..];
-            if dec {
-                self.hw_update(&mut y, &*rest);
-            }
             self.hw_ctr_from(&mut cb, &mut *rest);
-            if !dec {
-                self.hw_update(&mut y, &*rest);
-            }
+            self.hw_update(&mut y, &*rest);
         }
-        self.finish(nonce, &mut y, aad.len(), len)
+        Some(self.finish(nonce, &mut y, aad.len(), len))
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn try_fused_encrypt(&self, _nonce: &[u8], _aad: &[u8], _buf: &mut [u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn try_hw_ctr(&self, nonce: &[u8], first: u32, buf: &mut [u8]) -> bool {
+        if !self.key.hardware() {
+            return false;
+        }
+        let mut cb = AesGcm::counter(nonce, first);
+        self.hw_ctr_from(&mut cb, buf);
+        true
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn try_hw_ctr(&self, _nonce: &[u8], _first: u32, _buf: &mut [u8]) -> bool {
+        false
     }
 
     // buf ^= the key stream of the counter blocks nonce || c, c from
     // first on (wrapping at 32 bits).
     fn ctr(&self, nonce: &[u8], first: u32, buf: &mut [u8]) {
-        if self.key.hardware() {
-            let mut cb = AesGcm::counter(nonce, first);
-            self.hw_ctr_from(&mut cb, buf);
+        if self.try_hw_ctr(nonce, first, buf) {
             return;
         }
         let chunk = 64;
@@ -409,6 +451,7 @@ impl AesGcm {
     }
 
     // GHASH of data (padded) into y, on the CPU's instructions.
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     fn hw_update(&self, y: &mut [u8], data: &[u8]) {
         let full = data.len() / 16;
         hw_ghash(&self.hp, y, data, full);
@@ -420,14 +463,28 @@ impl AesGcm {
         }
     }
 
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn try_hw_tag(&self, nonce: &[u8], aad: &[u8], ct: &[u8]) -> Option<Vec<u8>> {
+        if !self.key.hardware() {
+            return None;
+        }
+        let mut t: [u8; 16] = [0; 16];
+        self.hw_update(&mut t, aad);
+        self.hw_update(&mut t, ct);
+        Some(self.finish(nonce, &mut t, aad.len(), ct.len()))
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn try_hw_tag(&self, _nonce: &[u8], _aad: &[u8], _ct: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     // The tag of aad and ciphertext ct under nonce.
     fn tag(&self, nonce: &[u8], aad: &[u8], ct: &[u8]) -> Vec<u8> {
-        let mut t: [u8; 16] = [0; 16];
-        if self.key.hardware() {
-            self.hw_update(&mut t, aad);
-            self.hw_update(&mut t, ct);
-            return self.finish(nonce, &mut t, aad.len(), ct.len());
+        if let Some(t) = self.try_hw_tag(nonce, aad, ct) {
+            return t;
         }
+        let mut t: [u8; 16] = [0; 16];
         let mut lens: [u8; 16] = [0; 16];
         put_be64(&mut lens, 0, (aad.len() as u64) * 8);
         put_be64(&mut lens, 8, (ct.len() as u64) * 8);
@@ -442,6 +499,7 @@ impl AesGcm {
 
     // The tag from the GHASH state t of aad and the ciphertext (on the
     // CPU's instructions): their lengths hashed in, then masked.
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     fn finish(&self, nonce: &[u8], t: &mut [u8; 16], alen: usize, clen: usize) -> Vec<u8> {
         let mut lens: [u8; 16] = [0; 16];
         put_be64(&mut lens, 0, (alen as u64) * 8);
@@ -463,17 +521,21 @@ impl AesGcm {
         }
         out
     }
+
     pub(crate) fn encrypt_in_place_detached(
         &self,
         nonce: &[u8],
         aad: &[u8],
         buffer: &mut [u8],
     ) -> Result<Vec<u8>, Error> {
-        if nonce.len() != 12 {
+        if nonce.len() != 12
+            || (buffer.len() as u64) > MAX_PLAINTEXT_LEN
+            || (aad.len() as u64) > MAX_AAD_LEN
+        {
             return Err(Error);
         }
-        if FUSED && self.key.hardware() {
-            return Ok(self.fused(nonce, aad, buffer, false));
+        if let Some(tag) = self.try_fused_encrypt(nonce, aad, buffer) {
+            return Ok(tag);
         }
         self.ctr(nonce, 2, &mut *buffer);
         Ok(self.tag(nonce, aad, &*buffer))
@@ -486,18 +548,15 @@ impl AesGcm {
         buffer: &mut [u8],
         tag: &[u8],
     ) -> Result<(), Error> {
-        if nonce.len() != 12 || tag.len() != 16 {
+        if nonce.len() != 12
+            || tag.len() != 16
+            || (buffer.len() as u64) > MAX_PLAINTEXT_LEN
+            || (aad.len() as u64) > MAX_AAD_LEN
+        {
             return Err(Error);
         }
-        if FUSED && self.key.hardware() {
-            // Decrypted while hashed: a wrong tag encrypts buffer back.
-            let want = self.fused(nonce, aad, &mut *buffer, true);
-            if !constant_time_eq(want.as_slice(), tag) {
-                self.ctr(nonce, 2, buffer);
-                return Err(Error);
-            }
-            return Ok(());
-        }
+        // Always authenticate before decrypting so unauthenticated plaintext
+        // is never written into `buffer`.
         let want = self.tag(nonce, aad, &*buffer);
         if !constant_time_eq(want.as_slice(), tag) {
             return Err(Error);

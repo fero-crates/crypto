@@ -1,3 +1,4 @@
+#![cfg(all(feature = "p256", feature = "p384"))]
 // crypto::p256 and p384 (ECDSA verification, ECDH) against outputs of
 // Go's crypto/ecdsa and crypto/ecdh (the constants at the end).
 

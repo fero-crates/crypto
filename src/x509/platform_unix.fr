@@ -1,0 +1,144 @@
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::LazyLock;
+
+use super::{CertPool, Certificate, Error, VerifyOptions, verify};
+
+#[cfg(not(target_arch = "wasm32"))]
+static SYSTEM: LazyLock<Result<CertPool, String>> = LazyLock::new(load_system_roots);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn system_roots() -> Result<&'static CertPool, Error> {
+    match LazyLock::force(&SYSTEM) {
+        Ok(p) => Ok(p),
+        Err(e) => Err(Error::SystemRoots(e.clone())),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn system_cert_pool() -> Result<CertPool, Error> {
+    Ok(system_roots()?.clone())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn system_cert_pool() -> Result<CertPool, Error> {
+    Err(Error::SystemRoots(
+        "system root store is not available on wasm32".to_string(),
+    ))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn verify_cert(
+    c: &Certificate,
+    opts: &VerifyOptions,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    let roots: &CertPool = match &opts.roots {
+        Some(r) => r,
+        None => system_roots()?,
+    };
+    verify::verify_with_pool(c, roots, opts)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn verify_cert(
+    c: &Certificate,
+    opts: &VerifyOptions,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    let Some(roots) = &opts.roots else {
+        return Err(Error::SystemRoots(
+            "system root store is not available on wasm32".to_string(),
+        ));
+    };
+    verify::verify_with_pool(c, roots, opts)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const CERT_FILES: [&str; 6] = [
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/pki/tls/cacert.pem",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+];
+
+#[cfg(not(target_arch = "wasm32"))]
+const CERT_DIRS: [&str; 3] = [
+    "/etc/ssl/certs",
+    "/etc/pki/tls/certs",
+    "/system/etc/security/cacerts",
+];
+
+// Go's loadSystemRoots for Unix.
+#[cfg(not(target_arch = "wasm32"))]
+fn load_system_roots() -> Result<CertPool, String> {
+    let mut pool = CertPool::new();
+    let mut files: Vec<String> = CERT_FILES
+        .as_slice()
+        .iter()
+        .map(|s: &&str| -> String { (*s).to_string() })
+        .collect();
+    if let Ok(f) = std::env::var("SSL_CERT_FILE") {
+        if !f.is_empty() {
+            files = vec_of_str(f);
+        }
+    }
+    let mut first_err = String::new();
+    for f in files.iter() {
+        match std::fs::read(f.as_str()) {
+            Ok(data) => {
+                pool.append_certs_from_pem(data.as_slice());
+                break;
+            }
+            Err(e) => {
+                if first_err.is_empty() {
+                    first_err = format!("{}: {}", f, e);
+                }
+            }
+        }
+    }
+    let mut dirs: Vec<String> = CERT_DIRS
+        .as_slice()
+        .iter()
+        .map(|s: &&str| -> String { (*s).to_string() })
+        .collect();
+    if let Ok(d) = std::env::var("SSL_CERT_DIR") {
+        if !d.is_empty() {
+            dirs = d
+                .split(':')
+                .map(|s: &str| -> String { s.to_string() })
+                .collect();
+        }
+    }
+    for d in dirs.iter() {
+        let Ok(entries) = std::fs::read_dir(d.as_str()) else {
+            continue;
+        };
+        for ent in entries {
+            let Ok(ent) = ent else {
+                continue;
+            };
+            // (Links within the directory are the same certificates by
+            // their hashes, as Go's readUniqueDirectoryEntries.)
+            let path = ent.path();
+            if let Ok(target) = std::fs::read_link(&path) {
+                if !target.to_str().unwrap_or("/").contains('/') {
+                    continue;
+                }
+            }
+            if let Ok(data) = std::fs::read(&path) {
+                pool.append_certs_from_pem(data.as_slice());
+            }
+        }
+    }
+    if !pool.is_empty() || first_err.is_empty() {
+        return Ok(pool);
+    }
+    Err(first_err)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn vec_of_str(s: String) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    v.push(s);
+    v
+}

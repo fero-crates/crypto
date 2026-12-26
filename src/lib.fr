@@ -31,13 +31,30 @@
 //! [`subtle::constant_time_eq`](crate::subtle::constant_time_eq)),
 //! never with `==`.
 //!
+//! # Features
+//!
+//! All features below are enabled in `default` (with transitive helpers
+//! activated automatically):
+//!
+//! - Hashes: `md5`, `sha1`, `sha2`
+//! - MACs & KDFs: `hmac`, `hkdf` (enables `hmac`)
+//! - Symmetric ciphers & AEADs: `aead`, `aes` (enables `aead`), `aes-gcm` (enables `aes`),
+//!   `chacha20poly1305` (enables `aead`)
+//! - Asymmetric & curves: `x25519`, `ed25519`, `ec`, `p256`, `p384`, `rsa`
+//! - Encoding, arithmetic & PKI: `der`, `nat`, `x509`
+//!
+//! With `default-features = false`, only [`Digest`] and [`subtle`] are
+//! compiled.
+//!
 //! # Examples
 //!
 //! ```
+//! # #[cfg(all(feature = "sha2", feature = "hmac"))]
+//! # fn main() {
 //! use crypto::{
-//!         hmac::{Hmac, Mac},
-//!         sha2::{Digest, Sha256},
-//!     };
+//!     hmac::{Hmac, Mac},
+//!     sha2::{Digest, Sha256},
+//! };
 //! use hex;
 //!
 //! let mut h = Sha256::new();
@@ -51,6 +68,9 @@
 //! mac.update(b"The quick brown fox jumps over the lazy dog");
 //! let tag = mac.finalize();
 //! assert_eq!(hex::encode(&tag), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+//! # }
+//! # #[cfg(not(all(feature = "sha2", feature = "hmac")))]
+//! # fn main() {}
 //! ```
 
 #[cfg(feature = "aead")]
@@ -75,9 +95,9 @@ pub mod hmac;
 pub mod md5;
 #[cfg(feature = "nat")]
 pub mod nat;
-#[cfg(feature = "ec")]
+#[cfg(feature = "p256")]
 pub(crate) mod nistec_p256;
-#[cfg(feature = "ec")]
+#[cfg(feature = "p384")]
 pub(crate) mod nistec_p384;
 #[cfg(feature = "p256")]
 pub mod p256;
@@ -106,6 +126,8 @@ use std::{clone::Clone, convert::AsRef, marker::Sized, vec::Vec};
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "sha2")]
+/// # fn main() {
 /// use crypto::sha2::{Digest, Sha256};
 /// use hex;
 ///
@@ -115,6 +137,9 @@ use std::{clone::Clone, convert::AsRef, marker::Sized, vec::Vec};
 /// h.update(b"c");
 /// assert_eq!(hex::encode(h.finalize()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 /// assert_eq!(fork.finalize(), Sha256::digest(b"ab"));
+/// # }
+/// # #[cfg(not(feature = "sha2"))]
+/// # fn main() {}
 /// ```
 pub trait Digest: Clone + Sized {
     /// The length of the hash in bytes.
@@ -138,10 +163,15 @@ pub trait Digest: Clone + Sized {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "sha2")]
+    /// # fn main() {
     /// use crypto::sha2::{Digest, Sha256};
     ///
     /// let h = Sha256::new_with_prefix(b"ab").chain_update(b"c");
     /// assert_eq!(h.finalize(), Sha256::digest(b"abc"));
+    /// # }
+    /// # #[cfg(not(feature = "sha2"))]
+    /// # fn main() {}
     /// ```
     fn new_with_prefix<T: AsRef<[u8]>>(data: T) -> Self {
         let mut h = Self::new();
@@ -154,6 +184,8 @@ pub trait Digest: Clone + Sized {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "sha1")]
+    /// # fn main() {
     /// use crypto::sha1::{Digest, Sha1};
     /// use hex;
     ///
@@ -161,6 +193,9 @@ pub trait Digest: Clone + Sized {
     /// h.update("a");
     /// h.update(b"bc");
     /// assert_eq!(hex::encode(h.finalize()), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    /// # }
+    /// # #[cfg(not(feature = "sha1"))]
+    /// # fn main() {}
     /// ```
     fn update<T: AsRef<[u8]>>(&mut self, data: T) {
         self.update_bytes(data.as_ref());
@@ -193,6 +228,8 @@ pub trait Digest: Clone + Sized {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "sha2")]
+    /// # fn main() {
     /// use crypto::sha2::{Digest, Sha256};
     ///
     /// let mut h = Sha256::new();
@@ -200,6 +237,9 @@ pub trait Digest: Clone + Sized {
     /// let first = h.finalize_reset();
     /// h.update(b"abc");
     /// assert_eq!(h.finalize(), first);
+    /// # }
+    /// # #[cfg(not(feature = "sha2"))]
+    /// # fn main() {}
     /// ```
     fn finalize_reset(&mut self) -> Vec<u8> {
         let h = self.finalize_bytes();
@@ -212,10 +252,15 @@ pub trait Digest: Clone + Sized {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "sha2")]
+    /// # fn main() {
     /// use crypto::sha2::{Digest, Sha256, Sha512};
     ///
     /// assert_eq!(Sha256::output_size(), 32);
     /// assert_eq!(Sha512::output_size(), 64);
+    /// # }
+    /// # #[cfg(not(feature = "sha2"))]
+    /// # fn main() {}
     /// ```
     fn output_size() -> usize {
         Self::OUTPUT_SIZE
@@ -226,10 +271,15 @@ pub trait Digest: Clone + Sized {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "md5")]
+    /// # fn main() {
     /// use crypto::md5::{Digest, Md5};
     /// use hex;
     ///
     /// assert_eq!(hex::encode(Md5::digest(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
+    /// # }
+    /// # #[cfg(not(feature = "md5"))]
+    /// # fn main() {}
     /// ```
     fn digest<T: AsRef<[u8]>>(data: T) -> Vec<u8> {
         let mut h = Self::new();
@@ -403,8 +453,34 @@ pub(crate) fn push_be64(out: &mut Vec<u8>, v: u64) {
     push_be32(out, v as u32);
 }
 
+/// Overwrites every byte of `buf` with zero using volatile writes so the
+/// compiler cannot elide clearing secret material.
+#[cfg(any(
+    feature = "aes",
+    feature = "chacha20poly1305",
+    feature = "x25519",
+    feature = "ed25519",
+    feature = "ec",
+    feature = "rsa",
+    feature = "hkdf"
+))]
+pub(crate) fn zeroize_bytes(buf: &mut [u8]) {
+    let p = buf.as_mut_ptr();
+    let n = buf.len();
+    let mut i = 0;
+    while i < n {
+        unsafe {
+            std::ptr::write_volatile(p.add(i), 0u8);
+        }
+        i += 1;
+    }
+}
+
 /// Whether the switch `name` is on in `FERO_DEBUG` (given, not as `"0"`).
-#[cfg(any(feature = "sha2", feature = "aes"))]
+#[cfg(any(
+    feature = "sha2",
+    all(feature = "aes", any(target_arch = "aarch64", target_arch = "x86_64"))
+))]
 pub(crate) fn debug_on(name: &str) -> bool {
     let Ok(all) = std::env::var("FERO_DEBUG") else {
         return false;

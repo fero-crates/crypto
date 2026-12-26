@@ -1,0 +1,173 @@
+use crypto::subtle::{ConstantTimeEq, constant_time_eq};
+
+#[test]
+fn subtle_constant_time_eq_works() {
+    assert!(constant_time_eq(b"fero-crypto", b"fero-crypto"));
+    assert!(!constant_time_eq(b"fero-crypto", b"fero-crypt0"));
+    assert!(!constant_time_eq(b"short", b"longer"));
+    let a = vec![1u8, 2, 3];
+    let b = vec![1u8, 2, 3];
+    let eq: bool = a.ct_eq(&b).into();
+    assert!(eq);
+}
+
+#[cfg(feature = "p256")]
+#[test]
+fn p256_signature_bounds_and_strict_der() {
+    use crypto::p256::ecdsa::{Signature, SigningKey};
+
+    let key = SigningKey::random();
+    assert!(key.sign_prehash(b"").is_err());
+
+    let sig = key.sign(b"test message");
+    assert!(key.verifying_key().verify(b"test message", &sig).is_ok());
+    assert_eq!(Signature::from_slice(sig.to_bytes().as_slice()).unwrap(), sig);
+    assert_eq!(Signature::from_der(sig.to_der().as_slice()).unwrap(), sig);
+
+    // Zero r or zero s must be rejected.
+    let mut bad = sig.to_bytes();
+    for i in 0..32 {
+        bad[i] = 0;
+    }
+    assert!(Signature::from_slice(bad.as_slice()).is_err());
+
+    let mut bad_s = sig.to_bytes();
+    for i in 32..64 {
+        bad_s[i] = 0;
+    }
+    assert!(Signature::from_slice(bad_s.as_slice()).is_err());
+
+    // r == n (group order) must be rejected.
+    let mut order_r = sig.to_bytes();
+    let n_p256: [u8; 32] = [
+        0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63,
+        0x25, 0x51,
+    ];
+    order_r[..32].copy_from_slice(&n_p256);
+    assert!(Signature::from_slice(order_r.as_slice()).is_err());
+
+    // Non-canonical long-form DER length (0x81 0x06) must be rejected.
+    let non_canonical_len: [u8; 9] = [0x30, 0x81, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01];
+    assert!(Signature::from_der(&non_canonical_len).is_err());
+
+    // Non-minimal INTEGER with unnecessary leading 0x00 must be rejected.
+    let non_minimal_int: [u8; 9] = [0x30, 0x07, 0x02, 0x02, 0x00, 0x01, 0x02, 0x01, 0x01];
+    assert!(Signature::from_der(&non_minimal_int).is_err());
+
+    // Zero r in DER must be rejected.
+    let zero_r_der: [u8; 8] = [0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x01];
+    assert!(Signature::from_der(&zero_r_der).is_err());
+
+    // Valid minimal small (r=1, s=1) in DER must be accepted.
+    let small_valid_der: [u8; 8] = [0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01];
+    assert!(Signature::from_der(&small_valid_der).is_ok());
+}
+
+#[cfg(feature = "p384")]
+#[test]
+fn p384_signature_bounds_and_empty_prehash() {
+    use crypto::p384::ecdsa::{Signature, SigningKey};
+
+    let key = SigningKey::random();
+    assert!(key.sign_prehash(b"").is_err());
+
+    let zeros = [0u8; 96];
+    assert!(Signature::from_slice(&zeros).is_err());
+}
+
+#[cfg(feature = "der")]
+#[test]
+fn der_try_oid_validates_inputs() {
+    use crypto::der;
+
+    assert_eq!(
+        der::try_oid("1.2.840.113549.1.1.11").unwrap(),
+        der::oid("1.2.840.113549.1.1.11")
+    );
+    assert!(der::try_oid("").is_none());
+    assert!(der::try_oid("1").is_none());
+    assert!(der::try_oid("1.abc").is_none());
+    assert!(der::try_oid("3.1").is_none());
+    assert!(der::try_oid("1.40").is_none());
+}
+
+#[cfg(feature = "nat")]
+#[test]
+#[should_panic]
+fn nat_modulus_rejects_empty() {
+    let empty: [u8; 0] = [];
+    let _ = crypto::nat::Modulus::new(&empty);
+}
+
+#[cfg(feature = "nat")]
+#[test]
+#[should_panic]
+fn nat_modulus_rejects_even() {
+    let _ = crypto::nat::Modulus::new(&[0x10u8]);
+}
+
+#[cfg(feature = "nat")]
+#[test]
+#[should_panic]
+fn nat_modulus_rejects_one() {
+    let _ = crypto::nat::Modulus::new(&[1u8]);
+}
+
+#[cfg(feature = "x25519")]
+#[test]
+#[should_panic]
+fn x25519_static_secret_rejects_oversized_slice() {
+    let _ = crypto::x25519::StaticSecret::from_bytes(&[0u8; 33]);
+}
+
+#[cfg(feature = "x25519")]
+#[test]
+#[should_panic]
+fn x25519_public_key_rejects_oversized_slice() {
+    let _ = crypto::x25519::PublicKey::from_bytes(&[0u8; 33]);
+}
+
+#[cfg(feature = "rsa")]
+#[test]
+fn rsa_public_key_rejects_non_canonical_der() {
+    use crypto::rsa::RsaPublicKey;
+
+    // Non-canonical length (0x81 0x06) and negative integer must fail.
+    let bad_len: [u8; 9] = [0x30, 0x81, 0x06, 0x02, 0x01, 0x03, 0x02, 0x01, 0x03];
+    assert!(RsaPublicKey::from_pkcs1_der(&bad_len).is_err());
+
+    let mut neg_n = vec![0x30u8, 0x47, 0x02, 0x40];
+    neg_n.push(0x81);
+    for _ in 0..63 {
+        neg_n.push(0x01);
+    }
+    neg_n.extend_from_slice(&[0x02, 0x03, 0x01, 0x00, 0x01]);
+    assert!(RsaPublicKey::from_pkcs1_der(neg_n.as_slice()).is_err());
+}
+
+#[cfg(feature = "aes-gcm")]
+#[test]
+fn aes_gcm_bad_tag_leaves_buffer_untouched() {
+    use crypto::{
+        aead::{AeadInPlace, KeyInit},
+        aes_gcm::Aes256Gcm,
+    };
+
+    let cipher = Aes256Gcm::new_from_slice(&[0x55u8; 32]).unwrap();
+    let nonce = [0x11u8; 12];
+    let aad = b"header";
+    let mut buf = Vec::new();
+    for i in 0..300usize {
+        buf.push((i & 0xff) as u8);
+    }
+    let mut tag = cipher
+        .encrypt_in_place_detached(&nonce, aad, buf.as_mut_slice())
+        .unwrap();
+    let original_ct = buf.clone();
+    tag[0] = tag[0] ^ 0x80;
+    assert!(cipher
+        .decrypt_in_place_detached(&nonce, aad, buf.as_mut_slice(), tag.as_slice())
+        .is_err());
+    assert_eq!(buf, original_ct);
+}

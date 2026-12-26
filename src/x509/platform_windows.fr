@@ -1,0 +1,490 @@
+// The platform's verifier on Windows (CryptoAPI, as Go).
+
+use super::{CertPool, Certificate, Error, ExtKeyUsage, KeyAlg, VerifyOptions, bad, verify};
+
+#[repr(C)]
+struct FileTime {
+    dw_low_date_time: u32,
+    dw_high_date_time: u32,
+}
+
+#[repr(C)]
+struct SslExtraCertChainPolicyPara {
+    cb_size: u32,
+    dw_auth_type: u32,
+    fdw_checks: u32,
+    pwsz_server_name: *const u16,
+}
+
+#[repr(C)]
+struct CertChainPolicyPara {
+    cb_size: u32,
+    dw_flags: u32,
+    pv_extra_policy_para: *const u8,
+}
+
+#[repr(C)]
+struct CertChainPolicyStatus {
+    cb_size: u32,
+    dw_error: u32,
+    l_chain_index: i32,
+    l_element_index: i32,
+    pv_extra_policy_status: *mut u8,
+}
+
+#[repr(C)]
+struct CertEnhkeyUsage {
+    c_usage_identifier: u32,
+    rgpsz_usage_identifier: *const *const u8,
+}
+
+#[repr(C)]
+struct CertUsageMatch {
+    dw_type: u32,
+    usage: CertEnhkeyUsage,
+}
+
+#[repr(C)]
+struct CertChainPara {
+    cb_size: u32,
+    requested_usage: CertUsageMatch,
+    requested_issuance_policy: CertUsageMatch,
+    dw_url_retrieval_timeout: u32,
+    f_check_revocation_freshness_time: i32,
+    dw_revocation_freshness_time: u32,
+    pft_cache_resync: *const FileTime,
+}
+
+#[repr(C)]
+struct CertContext {
+    _dw_cert_encoding_type: u32,
+    pb_cert_encoded: *const u8,
+    cb_cert_encoded: u32,
+    _p_cert_info: *const u8,
+    _h_cert_store: usize,
+}
+
+#[repr(C)]
+struct CertTrustStatus {
+    dw_error_status: u32,
+    _dw_info_status: u32,
+}
+
+#[repr(C)]
+struct CertChainElement {
+    _cb_size: u32,
+    p_cert_context: *const CertContext,
+    _trust_status: CertTrustStatus,
+    _p_revocation_info: *const u8,
+    _p_issuance_usage: *const u8,
+    _p_application_usage: *const u8,
+    _pwsz_extended_error_info: *const u16,
+}
+
+#[repr(C)]
+struct CertSimpleChain {
+    _cb_size: u32,
+    _trust_status: CertTrustStatus,
+    c_element: u32,
+    rgp_element: *const *const CertChainElement,
+    _p_trust_list_info: *const u8,
+    _f_has_revocation_freshness_time: i32,
+    _dw_revocation_freshness_time: u32,
+}
+
+#[repr(C)]
+struct CertChainContext {
+    _cb_size: u32,
+    trust_status: CertTrustStatus,
+    c_chain: u32,
+    rgp_chain: *const *const CertSimpleChain,
+    c_lower_quality_chain_context: u32,
+    rgp_lower_quality_chain_context: *const *const CertChainContext,
+    _f_has_revocation_freshness_time: i32,
+    _dw_revocation_freshness_time: u32,
+}
+
+#[link(name = "crypt32")]
+extern "C" {
+    fn CertCreateCertificateContext(enc: u32, data: *const u8, len: u32) -> *const CertContext;
+    fn CertFreeCertificateContext(ctx: *const CertContext) -> i32;
+    fn CertOpenStore(provider: usize, enc: u32, prov: usize, flags: u32, para: usize) -> usize;
+    fn CertCloseStore(store: usize, flags: u32) -> i32;
+    fn CertAddCertificateContextToStore(
+        store: usize,
+        ctx: *const CertContext,
+        disposition: u32,
+        out: *mut *const CertContext,
+    ) -> i32;
+    fn CertFreeCertificateChain(chain: *const CertChainContext);
+    fn CertVerifyCertificateChainPolicy(
+        policy: usize,
+        chain: *const CertChainContext,
+        para: *const CertChainPolicyPara,
+        status: *mut CertChainPolicyStatus,
+    ) -> i32;
+    fn CertGetCertificateChain(
+        engine: usize,
+        ctx: *const CertContext,
+        time: *const FileTime,
+        store: usize,
+        para: *const CertChainPara,
+        flags: u32,
+        reserved: usize,
+        out: *mut *const CertChainContext,
+    ) -> i32;
+}
+
+const X509_ENCODING: u32 = 0x10001; // X509_ASN_ENCODING | PKCS_7_ASN_ENCODING
+const CERT_TRUST_IS_NOT_TIME_VALID: u32 = 0x1;
+const CERT_TRUST_IS_NOT_VALID_FOR_USAGE: u32 = 0x10;
+const CERT_E_EXPIRED: u32 = 0x800B0101;
+const CERT_E_CN_NO_MATCH: u32 = 0x800B010F;
+
+pub(super) fn system_cert_pool() -> Result<CertPool, Error> {
+    let mut p = CertPool::new();
+    p.system = true;
+    Ok(p)
+}
+
+pub(super) fn verify_cert(
+    c: &Certificate,
+    opts: &VerifyOptions,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    let roots: &CertPool = match &opts.roots {
+        Some(r) => {
+            if r.system {
+                let p = platform_verify(c, opts);
+                if p.is_ok() || r.certs.is_empty() {
+                    return p;
+                }
+            }
+            r
+        }
+        None => return platform_verify(c, opts),
+    };
+    verify::verify_with_pool(c, roots, opts)
+}
+
+fn context_cert(ctx: *const CertContext) -> Result<Certificate, Error> {
+    if ctx.is_null() {
+        return Err(bad("null certificate context"));
+    }
+    let p = unsafe { (*ctx).pb_cert_encoded };
+    let n = unsafe { (*ctx).cb_cert_encoded } as usize;
+    if p.is_null() && n > 0 {
+        return Err(bad("null certificate encoding"));
+    }
+    let mut der: Vec<u8> = Vec::with_capacity(n);
+    for i in 0..n {
+        der.push(unsafe { *p.add(i) });
+    }
+    Certificate::from_der(der.as_slice())
+}
+
+// Go's verifyChain: the chain context's status, the SSL policy for the
+// host, the last simple chain's certificates (ECDSA signatures checked
+// again, as Go: CryptoAPI accepted bad ones).
+fn verify_chain_context(
+    c: &Certificate,
+    chain_ctx: *const CertChainContext,
+    opts: &VerifyOptions,
+) -> Result<Vec<Certificate>, Error> {
+    if chain_ctx.is_null() {
+        return Err(Error::Platform(
+            "null certificate chain context".to_string(),
+        ));
+    }
+    let status = unsafe { (*chain_ctx).trust_status.dw_error_status };
+    if status != 0 {
+        if status == CERT_TRUST_IS_NOT_TIME_VALID {
+            return Err(Error::Expired(String::new()));
+        }
+        if status == CERT_TRUST_IS_NOT_VALID_FOR_USAGE {
+            return Err(Error::IncompatibleUsage);
+        }
+        return Err(Error::UnknownAuthority {
+            hint: String::new(),
+            candidate: String::new(),
+        });
+    }
+    if let Some(h) = &opts.dns_name {
+        if !h.is_empty() {
+            let name = if h.ends_with('.') {
+                &h[..h.len() - 1]
+            } else {
+                h.as_str()
+            };
+            let mut wide: Vec<u16> = name.encode_utf16().collect();
+            wide.push(0);
+            // SSL_EXTRA_CERT_CHAIN_POLICY_PARA (AUTHTYPE_SERVER = 2).
+            let ssl = SslExtraCertChainPolicyPara {
+                cb_size: std::mem::size_of::<SslExtraCertChainPolicyPara>() as u32,
+                dw_auth_type: 2,
+                fdw_checks: 0,
+                pwsz_server_name: wide.as_ptr(),
+            };
+            let para = CertChainPolicyPara {
+                cb_size: std::mem::size_of::<CertChainPolicyPara>() as u32,
+                dw_flags: 0,
+                pv_extra_policy_para: &ssl as *const SslExtraCertChainPolicyPara as *const u8,
+            };
+            let mut st = CertChainPolicyStatus {
+                cb_size: std::mem::size_of::<CertChainPolicyStatus>() as u32,
+                dw_error: 0,
+                l_chain_index: 0,
+                l_element_index: 0,
+                pv_extra_policy_status: std::ptr::null_mut(),
+            };
+            // (CERT_CHAIN_POLICY_SSL is 4.)
+            let ok = unsafe {
+                CertVerifyCertificateChainPolicy(
+                    4,
+                    chain_ctx,
+                    &para as *const CertChainPolicyPara,
+                    &mut st as *mut CertChainPolicyStatus,
+                )
+            };
+            if ok == 0 {
+                return Err(Error::Platform(
+                    "CertVerifyCertificateChainPolicy failed".to_string(),
+                ));
+            }
+            let e = st.dw_error;
+            if e != 0 {
+                if e == CERT_E_EXPIRED {
+                    return Err(Error::Expired(String::new()));
+                }
+                if e == CERT_E_CN_NO_MATCH {
+                    return Err(verify::hostname_error(c, h.as_str()));
+                }
+                return Err(Error::UnknownAuthority {
+                    hint: String::new(),
+                    candidate: String::new(),
+                });
+            }
+        }
+    }
+    let count = unsafe { (*chain_ctx).c_chain } as usize;
+    let chains = unsafe { (*chain_ctx).rgp_chain };
+    if count == 0 || chains.is_null() {
+        return Err(Error::Platform("invalid simple chain".to_string()));
+    }
+    let simple = unsafe { *chains.add(count - 1) };
+    if simple.is_null() {
+        return Err(Error::Platform("invalid simple chain".to_string()));
+    }
+    let n = unsafe { (*simple).c_element } as usize;
+    let elems = unsafe { (*simple).rgp_element };
+    if n == 0 || elems.is_null() {
+        return Err(Error::Platform(
+            "internal error: system verifier returned an empty chain".to_string(),
+        ));
+    }
+    let mut out: Vec<Certificate> = Vec::with_capacity(n);
+    for i in 0..n {
+        let elem = unsafe { *elems.add(i) };
+        if elem.is_null() {
+            return Err(bad("null certificate chain element"));
+        }
+        out.push(context_cert(unsafe { (*elem).p_cert_context })?);
+    }
+    for k in 1..out.len() {
+        let parent = &out[k];
+        if parent.key_alg == KeyAlg::P256 || parent.key_alg == KeyAlg::P384 {
+            verify::check_signature(
+                out[k - 1].sig_alg,
+                out[k - 1].raw_tbs.as_slice(),
+                out[k - 1].signature.as_slice(),
+                &parent.public_key(),
+            )?;
+        }
+    }
+    Ok(out)
+}
+
+// Go's systemVerify for Windows: CertGetCertificateChain over a store of
+// the leaf and opts.intermediates, requesting opts.key_usages, at
+// opts.current_time; each chain it returns (and the lower-quality ones)
+// checked by verify_chain_context.
+fn platform_verify(c: &Certificate, opts: &VerifyOptions) -> Result<Vec<Vec<Certificate>>, Error> {
+    let leaf_ctx =
+        unsafe { CertCreateCertificateContext(X509_ENCODING, c.raw.as_ptr(), c.raw.len() as u32) };
+    if leaf_ctx.is_null() {
+        return Err(bad("invalid leaf certificate"));
+    }
+    // (CERT_STORE_PROV_MEMORY, CERT_STORE_DEFER_CLOSE_UNTIL_LAST_FREE_FLAG.)
+    let store = unsafe { CertOpenStore(2, 0, 0, 4, 0) };
+    if store == 0 {
+        unsafe { CertFreeCertificateContext(leaf_ctx) };
+        return Err(Error::Platform("CertOpenStore failed".to_string()));
+    }
+    let mut store_ctx: *const CertContext = std::ptr::null();
+    // (CERT_STORE_ADD_ALWAYS.)
+    let added = unsafe {
+        CertAddCertificateContextToStore(
+            store,
+            leaf_ctx,
+            4,
+            &mut store_ctx as *mut *const CertContext,
+        )
+    };
+    unsafe { CertFreeCertificateContext(leaf_ctx) };
+    if added == 0 {
+        unsafe { CertCloseStore(store, 0) };
+        return Err(Error::Platform(
+            "CertAddCertificateContextToStore failed".to_string(),
+        ));
+    }
+    for i in opts.intermediates.certs.iter() {
+        let ctx = unsafe {
+            CertCreateCertificateContext(X509_ENCODING, i.raw.as_ptr(), i.raw.len() as u32)
+        };
+        if !ctx.is_null() {
+            unsafe { CertAddCertificateContextToStore(store, ctx, 4, std::ptr::null_mut()) };
+            unsafe { CertFreeCertificateContext(ctx) };
+        }
+    }
+    let r = platform_chains(c, store_ctx, store, opts);
+    unsafe { CertFreeCertificateContext(store_ctx) };
+    unsafe { CertCloseStore(store, 0) };
+    r
+}
+
+fn platform_chains(
+    c: &Certificate,
+    store_ctx: *const CertContext,
+    store: usize,
+    opts: &VerifyOptions,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    // The requested usages' OIDs (NUL-terminated); none for Any.
+    let mut usages = opts.key_usages.clone();
+    if usages.is_empty() {
+        usages.push(ExtKeyUsage::ServerAuth);
+    }
+    let mut oids: Vec<Vec<u8>> = Vec::new();
+    let mut any = false;
+    for u in usages.iter() {
+        let o = match u {
+            ExtKeyUsage::Any => {
+                any = true;
+                ""
+            }
+            ExtKeyUsage::ServerAuth => "1.3.6.1.5.5.7.3.1",
+            ExtKeyUsage::ClientAuth => "1.3.6.1.5.5.7.3.2",
+            ExtKeyUsage::CodeSigning => "1.3.6.1.5.5.7.3.3",
+            ExtKeyUsage::EmailProtection => "1.3.6.1.5.5.7.3.4",
+            ExtKeyUsage::TimeStamping => "1.3.6.1.5.5.7.3.8",
+            ExtKeyUsage::OcspSigning => "1.3.6.1.5.5.7.3.9",
+            ExtKeyUsage::MicrosoftServerGatedCrypto => "1.3.6.1.4.1.311.10.3.3",
+            ExtKeyUsage::NetscapeServerGatedCrypto => "2.16.840.1.113730.4.1",
+            ExtKeyUsage::Other(s) => s.as_str(),
+        };
+        let mut z = o.as_bytes().to_vec();
+        z.push(0);
+        oids.push(z);
+    }
+    let mut ptrs: Vec<*const u8> = Vec::new();
+    for o in oids.iter() {
+        ptrs.push(o.as_ptr());
+    }
+    let requested_usage = if !any {
+        CertUsageMatch {
+            dw_type: 1,
+            usage: CertEnhkeyUsage {
+                c_usage_identifier: ptrs.len() as u32,
+                rgpsz_usage_identifier: ptrs.as_ptr(),
+            },
+        }
+    } else {
+        CertUsageMatch {
+            dw_type: 0,
+            usage: CertEnhkeyUsage {
+                c_usage_identifier: 0,
+                rgpsz_usage_identifier: std::ptr::null(),
+            },
+        }
+    };
+    let para = CertChainPara {
+        cb_size: std::mem::size_of::<CertChainPara>() as u32,
+        requested_usage,
+        requested_issuance_policy: CertUsageMatch {
+            dw_type: 0,
+            usage: CertEnhkeyUsage {
+                c_usage_identifier: 0,
+                rgpsz_usage_identifier: std::ptr::null(),
+            },
+        },
+        dw_url_retrieval_timeout: 0,
+        f_check_revocation_freshness_time: 0,
+        dw_revocation_freshness_time: 0,
+        pft_cache_resync: std::ptr::null(),
+    };
+    // FILETIME: 100 ns since 1601.
+    let ft = match opts.current_time {
+        Some(t) => {
+            let v = ((t + 11644473600) as u64) * 10000000;
+            FileTime {
+                dw_low_date_time: v as u32,
+                dw_high_date_time: (v >> 32) as u32,
+            }
+        }
+        None => FileTime {
+            dw_low_date_time: 0,
+            dw_high_date_time: 0,
+        },
+    };
+    let time_ptr: *const FileTime = if opts.current_time.is_some() {
+        &ft as *const FileTime
+    } else {
+        std::ptr::null()
+    };
+    let mut top: *const CertChainContext = std::ptr::null();
+    // (CERT_CHAIN_RETURN_LOWER_QUALITY_CONTEXTS.)
+    let ok = unsafe {
+        CertGetCertificateChain(
+            0,
+            store_ctx,
+            time_ptr,
+            store,
+            &para as *const CertChainPara,
+            0x80,
+            0,
+            &mut top as *mut *const CertChainContext,
+        )
+    };
+    if ok == 0 || top.is_null() {
+        return Err(Error::Platform(
+            "CertGetCertificateChain failed".to_string(),
+        ));
+    }
+    let mut chains: Vec<Vec<Certificate>> = Vec::new();
+    let top_r = verify_chain_context(c, top, opts);
+    let top_err = match top_r {
+        Ok(ch) => {
+            chains.push(ch);
+            None
+        }
+        Err(e) => Some(e),
+    };
+    let lq = unsafe { (*top).c_lower_quality_chain_context } as usize;
+    let lqs = unsafe { (*top).rgp_lower_quality_chain_context };
+    if !lqs.is_null() {
+        for i in 0..lq {
+            let lq_ctx = unsafe { *lqs.add(i) };
+            if let Ok(ch) = verify_chain_context(c, lq_ctx, opts) {
+                chains.push(ch);
+            }
+        }
+    }
+    unsafe { CertFreeCertificateChain(top) };
+    if chains.is_empty() {
+        return match top_err {
+            Some(e) => Err(e),
+            None => Err(Error::Platform("no chain".to_string())),
+        };
+    }
+    // (Go then checks the host and usages itself only on macOS; CryptoAPI
+    // applied both.)
+    Ok(chains)
+}

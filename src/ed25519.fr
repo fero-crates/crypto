@@ -831,6 +831,14 @@ pub struct SigningKey {
     public: VerifyingKey,
 }
 
+impl Drop for SigningKey {
+    fn drop(&mut self) {
+        crate::zeroize_bytes(self.seed.as_mut_slice());
+        crate::zeroize_bytes(self.a.as_mut_slice());
+        crate::zeroize_bytes(self.prefix.as_mut_slice());
+    }
+}
+
 impl SigningKey {
     /// Makes the key of a 32-byte seed (RFC 8032 section 5.1.5).
     pub fn from_bytes(seed: &[u8; 32]) -> SigningKey {

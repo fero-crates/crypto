@@ -368,19 +368,42 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
-/// An OID's DER contents from its dotted form ("1.2.840.113549.1.1.11"),
-/// to compare with `read_oid`'s.
-pub fn oid(dotted: &str) -> Vec<u8> {
-    let arcs: Vec<u64> = dotted
-        .split('.')
-        .map(|s: &str| -> u64 { s.parse::<u64>().unwrap() })
-        .collect();
+/// Encodes an OID's dotted form (such as `"1.2.840.113549.1.1.11"`) into
+/// its DER contents bytes, returning `None` if `dotted` is malformed.
+pub fn try_oid(dotted: &str) -> Option<Vec<u8>> {
+    let mut arcs: Vec<u64> = Vec::new();
+    for part in dotted.split('.') {
+        let v = part.parse::<u64>().ok()?;
+        arcs.push(v);
+    }
+    if arcs.len() < 2 || arcs[0] > 2 || (arcs[0] < 2 && arcs[1] >= 40) {
+        return None;
+    }
+    let prefix = arcs[0] * 40;
+    if arcs[1] > u64::MAX - prefix {
+        return None;
+    }
     let mut out: Vec<u8> = Vec::new();
-    push_arc(&mut out, arcs[0] * 40 + arcs[1]);
+    push_arc(&mut out, prefix + arcs[1]);
     for i in 2..arcs.len() {
         push_arc(&mut out, arcs[i]);
     }
-    out
+    Some(out)
+}
+
+/// An OID's DER contents from its dotted form ("1.2.840.113549.1.1.11"),
+/// to compare with `read_oid`'s.
+///
+/// # Panics
+///
+/// Panics if `dotted` is not a valid dotted OID (fewer than two arcs,
+/// non-numeric arc, first arc above 2, or second arc `>= 40` when the first
+/// arc is 0 or 1). Use [`try_oid`] for fallible parsing.
+pub fn oid(dotted: &str) -> Vec<u8> {
+    match try_oid(dotted) {
+        Some(v) => v,
+        None => std::panic::panic!("der::oid: invalid dotted OID"),
+    }
 }
 
 fn push_arc(out: &mut Vec<u8>, v: u64) {

@@ -69,6 +69,11 @@ fn qr(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
 /// Computes the ChaCha20 block (64 bytes) of a 32-byte `key`, a block
 /// `counter` and a 12-byte `nonce` into `out` (RFC 8439 section 2.3).
 ///
+/// # Panics
+///
+/// Panics if `key` is shorter than 32 bytes, `nonce` is shorter than 12 bytes,
+/// or `out` is shorter than 64 bytes.
+///
 /// # Examples
 ///
 /// RFC 8439, section 2.3.2:
@@ -85,6 +90,7 @@ fn qr(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
 /// assert_eq!(hex::encode(&out[..16]), "10f1e7e4d13b5915500fdd1fa32071c4");
 /// ```
 pub fn chacha20_block(key: &[u8], counter: u32, nonce: &[u8], out: &mut [u8]) {
+    assert!(key.len() >= 32 && nonce.len() >= 12 && out.len() >= 64);
     let mut init: [u32; 16] = [0; 16];
     init[0] = 0x61707865;
     init[1] = 0x3320646e;
@@ -215,6 +221,10 @@ fn xor_wide(_key: &[u8], _counter: u32, _nonce: &[u8], _buf: &mut [u8]) -> bool 
 /// `counter` on: encryption and decryption without authentication (RFC
 /// 8439 section 2.4).
 ///
+/// # Panics
+///
+/// Panics if `key` is shorter than 32 bytes or `nonce` is shorter than 12 bytes.
+///
 /// # Examples
 ///
 /// ```
@@ -229,6 +239,7 @@ fn xor_wide(_key: &[u8], _counter: u32, _nonce: &[u8], _buf: &mut [u8]) -> bool 
 /// assert_eq!(&buf[..], b"hello");
 /// ```
 pub fn chacha20_xor(key: &[u8], counter: u32, nonce: &[u8], buf: &mut [u8]) {
+    assert!(key.len() >= 32 && nonce.len() >= 12);
     if xor_wide(key, counter, nonce, &mut *buf) {
         return;
     }
@@ -250,6 +261,10 @@ pub fn chacha20_xor(key: &[u8], counter: u32, nonce: &[u8], buf: &mut [u8]) {
 /// Returns the 16-byte Poly1305 tag of `msg` under a one-time 32-byte
 /// `key` (RFC 8439 section 2.5).
 ///
+/// # Panics
+///
+/// Panics if `key` is shorter than 32 bytes.
+///
 /// # Security
 ///
 /// A Poly1305 key must be used for one message only.
@@ -268,6 +283,7 @@ pub fn chacha20_xor(key: &[u8], counter: u32, nonce: &[u8], buf: &mut [u8]) {
 /// assert_eq!(hex::encode(tag), "a8061dc1305136c6c22b8baf0c0127a9");
 /// ```
 pub fn poly1305(key: &[u8], msg: &[u8]) -> Vec<u8> {
+    assert!(key.len() >= 32);
     let mut p = Poly1305::new(key);
     p.update(msg);
     p.finish()
@@ -456,6 +472,9 @@ fn sub64(a: u64, b: u64, borrow: u64) -> (u64, u64) {
     (d2, ((a < b) as u64) | ((d < borrow) as u64))
 }
 
+// RFC 8439 section 2.8: block counter starts at 1, so at most (2^32 - 1) 64-byte blocks.
+const MAX_PLAINTEXT_LEN: u64 = 0x0000_003f_ffff_ffc0;
+
 /// The ChaCha20-Poly1305 AEAD: a 32-byte key, 12-byte nonces, 16-byte
 /// tags.
 ///
@@ -477,6 +496,12 @@ pub struct ChaCha20Poly1305 {
     key: Vec<u8>,
 }
 
+impl Drop for ChaCha20Poly1305 {
+    fn drop(&mut self) {
+        crate::zeroize_bytes(self.key.as_mut_slice());
+    }
+}
+
 impl KeyInit for ChaCha20Poly1305 {
     const KEY_SIZE: usize = 32;
     fn new_from_slice(key: &[u8]) -> Result<ChaCha20Poly1305, InvalidLength> {
@@ -493,6 +518,7 @@ impl ChaCha20Poly1305 {
         let mut otk: [u8; 64] = [0; 64];
         chacha20_block(self.key.as_slice(), 0, nonce, &mut otk);
         let mut p = Poly1305::new(&otk[..32]);
+        crate::zeroize_bytes(otk.as_mut_slice());
         let zeros: [u8; 16] = [0; 16];
         p.update(aad);
         p.update(&zeros[..(16 - aad.len() % 16) % 16]);
@@ -518,7 +544,7 @@ impl AeadInPlace for ChaCha20Poly1305 {
         aad: &[u8],
         buffer: &mut [u8],
     ) -> Result<Vec<u8>, Error> {
-        if nonce.len() != 12 {
+        if nonce.len() != 12 || (buffer.len() as u64) > MAX_PLAINTEXT_LEN {
             return Err(Error);
         }
         chacha20_xor(self.key.as_slice(), 1, nonce, &mut *buffer);
@@ -532,7 +558,7 @@ impl AeadInPlace for ChaCha20Poly1305 {
         buffer: &mut [u8],
         tag: &[u8],
     ) -> Result<(), Error> {
-        if nonce.len() != 12 || tag.len() != 16 {
+        if nonce.len() != 12 || tag.len() != 16 || (buffer.len() as u64) > MAX_PLAINTEXT_LEN {
             return Err(Error);
         }
         let want = self.tag(nonce, aad, &*buffer);

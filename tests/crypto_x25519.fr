@@ -1,3 +1,4 @@
+#![cfg(feature = "x25519")]
 // crypto::x25519 against RFC 7748 and outputs of Go's crypto/ecdh
 // (the constants at the end).
 

@@ -1,0 +1,570 @@
+use std::collections::HashSet;
+
+use super::{
+    Certificate, Error, ExtKeyUsage, KeyAlg, Name, NameConstraints, SignatureAlgorithm, bad,
+};
+use crate::der::{self, Reader};
+
+// The certificate of a TBSCertificate (raw and signature unset) and its
+// signature algorithm identifier.
+pub(super) fn parse_tbs<'a>(raw_tbs: &'a [u8]) -> Result<(Certificate, &'a [u8]), Error> {
+    let mut t0 = Reader::new(raw_tbs);
+    let mut tbs = t0
+        .read_nested(der::SEQUENCE)
+        .ok_or_else(|| bad("malformed tbs certificate"))?;
+    let mut version = 1i64;
+    if tbs.peek_tag() == Some(der::context(0)) {
+        let mut v = tbs
+            .read_nested(der::context(0))
+            .ok_or_else(|| bad("malformed version"))?;
+        version = v.read_i64().ok_or_else(|| bad("malformed version"))? + 1;
+        if !v.is_empty() || version < 1 || version > 3 {
+            return Err(bad("invalid version"));
+        }
+    }
+    let serial = tbs
+        .read_integer_bytes()
+        .ok_or_else(|| bad("malformed serial number"))?;
+    let alg = tbs
+        .read_element(der::SEQUENCE)
+        .ok_or_else(|| bad("malformed signature algorithm identifier"))?;
+    let raw_issuer = tbs
+        .read_element(der::SEQUENCE)
+        .ok_or_else(|| bad("malformed issuer"))?;
+    let mut validity = tbs
+        .read_nested(der::SEQUENCE)
+        .ok_or_else(|| bad("malformed validity"))?;
+    let not_before = validity
+        .read_time()
+        .ok_or_else(|| bad("malformed validity"))?;
+    let not_after = validity
+        .read_time()
+        .ok_or_else(|| bad("malformed validity"))?;
+    if !validity.is_empty() {
+        return Err(bad("malformed validity"));
+    }
+    let raw_subject = tbs
+        .read_element(der::SEQUENCE)
+        .ok_or_else(|| bad("malformed subject"))?;
+    let raw_spki = tbs
+        .read_element(der::SEQUENCE)
+        .ok_or_else(|| bad("malformed spki"))?;
+    tbs.skip_optional(der::context_primitive(1))
+        .ok_or_else(|| bad("malformed issuerUniqueID"))?;
+    tbs.skip_optional(der::context_primitive(2))
+        .ok_or_else(|| bad("malformed subjectUniqueID"))?;
+    let issuer = parse_name(raw_issuer).ok_or_else(|| bad("malformed issuer"))?;
+    let subject = parse_name(raw_subject).ok_or_else(|| bad("malformed subject"))?;
+    let (key_alg, key) = parse_spki(raw_spki).ok_or_else(|| bad("malformed spki"))?;
+    let mut c = Certificate {
+        raw: Vec::new(),
+        raw_tbs: Vec::new(),
+        raw_subject: raw_subject.to_vec(),
+        raw_issuer: raw_issuer.to_vec(),
+        raw_spki: raw_spki.to_vec(),
+        version: version as u8,
+        serial: serial.to_vec(),
+        subject,
+        issuer,
+        not_before,
+        not_after,
+        key_alg,
+        key,
+        sig_alg: SignatureAlgorithm::Unknown,
+        signature: Vec::new(),
+        key_usage: 0,
+        ext_key_usage: Vec::new(),
+        basic_constraints_valid: false,
+        is_ca: false,
+        max_path_len: -1,
+        dns_names: Vec::new(),
+        emails: Vec::new(),
+        uris: Vec::new(),
+        ips: Vec::new(),
+        raw_san: None,
+        subject_key_id: Vec::new(),
+        authority_key_id: Vec::new(),
+        constraints: None,
+        unhandled_critical: false,
+    };
+    if tbs.peek_tag() == Some(der::context(3)) {
+        if version != 3 {
+            return Err(bad("only version 3 certificates can have extensions"));
+        }
+        let mut e = tbs
+            .read_nested(der::context(3))
+            .ok_or_else(|| bad("malformed extensions"))?;
+        let exts = e
+            .read_nested(der::SEQUENCE)
+            .ok_or_else(|| bad("malformed extensions"))?;
+        if !e.is_empty() {
+            return Err(bad("malformed extensions"));
+        }
+        parse_extensions(&mut c, exts)?;
+    }
+    if !tbs.is_empty() {
+        return Err(bad("malformed tbs certificate"));
+    }
+    Ok((c, alg))
+}
+
+// A Name's attributes.
+fn parse_name(raw: &[u8]) -> Option<Name> {
+    let mut r0 = Reader::new(raw);
+    let mut seq = r0.read_nested(der::SEQUENCE)?;
+    let mut attrs: Vec<(String, String)> = Vec::new();
+    while !seq.is_empty() {
+        let mut set = seq.read_nested(der::SET)?;
+        while !set.is_empty() {
+            let mut atv = set.read_nested(der::SEQUENCE)?;
+            let oid = der::oid_string(atv.read_oid()?);
+            let (tag, v, _) = atv.read_any()?;
+            if !atv.is_empty() {
+                return None;
+            }
+            attrs.push((oid, decode_string(tag, v)?));
+        }
+    }
+    Some(Name { attrs })
+}
+
+// A directory string's text (Go's parseASN1String).
+fn decode_string(tag: u8, v: &[u8]) -> Option<String> {
+    let mut s = String::new();
+    if tag == der::UTF8_STRING {
+        return match std::str::from_utf8(v) {
+            Ok(t) => Some(t.to_string()),
+            Err(_) => None,
+        };
+    } else if tag == der::PRINTABLE_STRING || tag == der::IA5_STRING || tag == der::T61_STRING {
+        // (T.61 as Latin-1, as Go.)
+        for b in v.iter() {
+            if tag != der::T61_STRING && *b >= 0x80 {
+                return None;
+            }
+            s.push(*b as char);
+        }
+    } else if tag == der::BMP_STRING {
+        if v.len() % 2 != 0 {
+            return None;
+        }
+        let mut units: Vec<u16> = Vec::new();
+        let mut i = 0;
+        while i < v.len() {
+            units.push(((v[i] as u16) << 8) | (v[i + 1] as u16));
+            i += 2;
+        }
+        // (A trailing NUL, as some encoders add.)
+        if !units.is_empty() && units[units.len() - 1] == 0 {
+            units.pop();
+        }
+        return String::from_utf16(units.as_slice()).ok();
+    } else if tag == der::UNIVERSAL_STRING {
+        if v.len() % 4 != 0 {
+            return None;
+        }
+        let mut i = 0;
+        while i < v.len() {
+            let u = ((v[i] as u32) << 24)
+                | ((v[i + 1] as u32) << 16)
+                | ((v[i + 2] as u32) << 8)
+                | (v[i + 3] as u32);
+            s.push(char::from_u32(u)?);
+            i += 4;
+        }
+    } else {
+        return None;
+    }
+    Some(s)
+}
+
+// The key's algorithm and bytes (PKCS#1 for RSA, SEC 1 for EC).
+fn parse_spki(raw: &[u8]) -> Option<(KeyAlg, Vec<u8>)> {
+    let mut r0 = Reader::new(raw);
+    let mut r = r0.read_nested(der::SEQUENCE)?;
+    let mut alg = r.read_nested(der::SEQUENCE)?;
+    let key = r.read_bytes_bit_string()?;
+    if !r.is_empty() {
+        return None;
+    }
+    let oid = der::oid_string(alg.read_oid()?);
+    let kind = if oid == "1.2.840.113549.1.1.1" {
+        // NULL parameters (or none, as some encoders write).
+        alg.skip_optional(der::NULL)?;
+        KeyAlg::Rsa
+    } else if oid == "1.2.840.10045.2.1" {
+        let curve = if alg.peek_tag() == Some(der::OID) {
+            der::oid_string(alg.read_oid()?)
+        } else {
+            String::new()
+        };
+        if !alg.is_empty() {
+            return None;
+        }
+        if curve == "1.2.840.10045.3.1.7" {
+            KeyAlg::P256
+        } else if curve == "1.3.132.0.34" {
+            KeyAlg::P384
+        } else {
+            KeyAlg::Other(format!("{} {}", oid, curve))
+        }
+    } else if oid == "1.3.101.112" && alg.is_empty() {
+        // (RFC 8410: no parameters.)
+        KeyAlg::Ed25519
+    } else {
+        KeyAlg::Other(oid)
+    };
+    Some((kind, key.to_vec()))
+}
+
+// The canonical RSASSA-PSS parameters (as Go writes and accepts):
+// SHA-2, MGF1 with the same hash, salt as long as the hash.
+fn pss_params(hash_oid_last: u8, salt: u8) -> Vec<u8> {
+    let h = [
+        0x30u8,
+        0x0d,
+        0x06,
+        0x09,
+        0x60,
+        0x86,
+        0x48,
+        0x01,
+        0x65,
+        0x03,
+        0x04,
+        0x02,
+        hash_oid_last,
+        0x05,
+        0x00,
+    ];
+    let mut out: Vec<u8> = vec![0x30u8, 0x34, 0xa0, 0x0f];
+    out.extend_from_slice(h.as_slice());
+    out.extend_from_slice(&[
+        0xa1u8, 0x1c, 0x30, 0x1a, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08,
+    ]);
+    out.extend_from_slice(h.as_slice());
+    out.extend_from_slice(&[0xa2u8, 0x03, 0x02, 0x01, salt]);
+    out
+}
+
+pub(super) fn signature_algorithm(raw: &[u8]) -> SignatureAlgorithm {
+    let mut r0 = Reader::new(raw);
+    let Some(mut r) = r0.read_nested(der::SEQUENCE) else {
+        return SignatureAlgorithm::Unknown;
+    };
+    let oid = match r.read_oid() {
+        Some(o) => der::oid_string(o),
+        None => return SignatureAlgorithm::Unknown,
+    };
+    let params = r.rest();
+    let null_or_none =
+        params.is_empty() || (params.len() == 2 && params[0] == der::NULL && params[1] == 0);
+    let none = params.is_empty();
+    match oid.as_str() {
+        "1.2.840.113549.1.1.5" => {
+            if null_or_none {
+                SignatureAlgorithm::Sha1WithRsa
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.113549.1.1.11" => {
+            if null_or_none {
+                SignatureAlgorithm::Sha256WithRsa
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.113549.1.1.12" => {
+            if null_or_none {
+                SignatureAlgorithm::Sha384WithRsa
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.113549.1.1.13" => {
+            if null_or_none {
+                SignatureAlgorithm::Sha512WithRsa
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.113549.1.1.10" => {
+            if params == pss_params(1, 32).as_slice() {
+                SignatureAlgorithm::Sha256WithRsaPss
+            } else if params == pss_params(2, 48).as_slice() {
+                SignatureAlgorithm::Sha384WithRsaPss
+            } else if params == pss_params(3, 64).as_slice() {
+                SignatureAlgorithm::Sha512WithRsaPss
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.10045.4.1" => {
+            if none {
+                SignatureAlgorithm::EcdsaWithSha1
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.10045.4.3.2" => {
+            if none {
+                SignatureAlgorithm::EcdsaWithSha256
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.10045.4.3.3" => {
+            if none {
+                SignatureAlgorithm::EcdsaWithSha384
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.2.840.10045.4.3.4" => {
+            if none {
+                SignatureAlgorithm::EcdsaWithSha512
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        "1.3.101.112" => {
+            if none {
+                SignatureAlgorithm::Ed25519
+            } else {
+                SignatureAlgorithm::Unknown
+            }
+        }
+        _ => SignatureAlgorithm::Unknown,
+    }
+}
+
+fn ext_key_usage_of(oid: &str) -> ExtKeyUsage {
+    match oid {
+        "2.5.29.37.0" => ExtKeyUsage::Any,
+        "1.3.6.1.5.5.7.3.1" => ExtKeyUsage::ServerAuth,
+        "1.3.6.1.5.5.7.3.2" => ExtKeyUsage::ClientAuth,
+        "1.3.6.1.5.5.7.3.3" => ExtKeyUsage::CodeSigning,
+        "1.3.6.1.5.5.7.3.4" => ExtKeyUsage::EmailProtection,
+        "1.3.6.1.5.5.7.3.8" => ExtKeyUsage::TimeStamping,
+        "1.3.6.1.5.5.7.3.9" => ExtKeyUsage::OcspSigning,
+        "1.3.6.1.4.1.311.10.3.3" => ExtKeyUsage::MicrosoftServerGatedCrypto,
+        "2.16.840.1.113730.4.1" => ExtKeyUsage::NetscapeServerGatedCrypto,
+        _ => ExtKeyUsage::Other(oid.to_string()),
+    }
+}
+
+fn ascii(b: &[u8]) -> Option<String> {
+    let mut s = String::new();
+    for c in b.iter() {
+        if *c >= 0x80 {
+            return None;
+        }
+        s.push(*c as char);
+    }
+    Some(s)
+}
+
+fn parse_extensions<'a>(c: &mut Certificate, mut exts: Reader<'a>) -> Result<(), Error> {
+    let mut seen: HashSet<String> = HashSet::new();
+    while !exts.is_empty() {
+        let mut e = exts
+            .read_nested(der::SEQUENCE)
+            .ok_or_else(|| bad("malformed extension"))?;
+        let oid = der::oid_string(
+            e.read_oid()
+                .ok_or_else(|| bad("malformed extension OID field"))?,
+        );
+        let critical = if e.peek_tag() == Some(der::BOOLEAN) {
+            e.read_bool()
+                .ok_or_else(|| bad("malformed extension critical field"))?
+        } else {
+            false
+        };
+        let value = e
+            .read(der::OCTET_STRING)
+            .ok_or_else(|| bad("malformed extension value field"))?;
+        if !e.is_empty() {
+            return Err(bad("malformed extension"));
+        }
+        if seen.contains(&oid) {
+            return Err(Error::Parse(
+                format!("certificate contains duplicate extensions: {}", oid),
+            ));
+        }
+        seen.insert(oid.clone());
+        let handled = match oid.as_str() {
+            "2.5.29.15" => {
+                let mut r = Reader::new(value);
+                let (bits, unused) = r
+                    .read_bit_string()
+                    .ok_or_else(|| bad("invalid key usage"))?;
+                let n = 8 * bits.len() - unused as usize;
+                let mut usage = 0u16;
+                let mut i = 0;
+                while i < 9 && i < n {
+                    if ((bits[i / 8] >> (7 - (i % 8)) as u8) & 1) != 0 {
+                        usage = usage | (1u16 << i as u16);
+                    }
+                    i += 1;
+                }
+                c.key_usage = usage;
+                true
+            }
+            "2.5.29.19" => {
+                let mut r0 = Reader::new(value);
+                let mut r = r0
+                    .read_nested(der::SEQUENCE)
+                    .ok_or_else(|| bad("invalid basic constraints"))?;
+                if r.peek_tag() == Some(der::BOOLEAN) {
+                    c.is_ca = r
+                        .read_bool()
+                        .ok_or_else(|| bad("invalid basic constraints"))?;
+                }
+                if r.peek_tag() == Some(der::INTEGER) {
+                    let n = r
+                        .read_i64()
+                        .ok_or_else(|| bad("invalid basic constraints"))?;
+                    if n < 0 {
+                        return Err(bad("invalid basic constraints"));
+                    }
+                    c.max_path_len = n;
+                }
+                if !r.is_empty() {
+                    return Err(bad("invalid basic constraints"));
+                }
+                c.basic_constraints_valid = true;
+                true
+            }
+            "2.5.29.17" => {
+                parse_san(c, value).ok_or_else(|| bad("invalid subject alternative names"))?;
+                c.raw_san = Some(value.to_vec());
+                true
+            }
+            "2.5.29.37" => {
+                let mut r0 = Reader::new(value);
+                let mut r = r0
+                    .read_nested(der::SEQUENCE)
+                    .ok_or_else(|| bad("invalid extended key usages"))?;
+                while !r.is_empty() {
+                    let o = r
+                        .read_oid()
+                        .ok_or_else(|| bad("invalid extended key usages"))?;
+                    c.ext_key_usage
+                        .push(ext_key_usage_of(der::oid_string(o).as_str()));
+                }
+                true
+            }
+            "2.5.29.14" => {
+                let mut r = Reader::new(value);
+                c.subject_key_id = r
+                    .read(der::OCTET_STRING)
+                    .ok_or_else(|| bad("invalid subject key identifier"))?
+                    .to_vec();
+                true
+            }
+            "2.5.29.35" => {
+                let mut r0 = Reader::new(value);
+                let mut r = r0
+                    .read_nested(der::SEQUENCE)
+                    .ok_or_else(|| bad("invalid authority key identifier"))?;
+                if let Some(id) = r
+                    .read_optional(der::context_primitive(0))
+                    .ok_or_else(|| bad("invalid authority key identifier"))?
+                {
+                    c.authority_key_id = id.to_vec();
+                }
+                true
+            }
+            "2.5.29.30" => {
+                let (nc, unhandled) =
+                    parse_name_constraints(value).ok_or_else(|| bad("invalid name constraints"))?;
+                c.constraints = Some(nc);
+                !unhandled
+            }
+            // Policies (not checked, as Go unless asked), the authority
+            // information access, CRL distribution points.
+            "2.5.29.32" | "2.5.29.33" | "2.5.29.36" | "2.5.29.54" | "1.3.6.1.5.5.7.1.1"
+            | "2.5.29.31" => true,
+            _ => false,
+        };
+        if critical && !handled {
+            c.unhandled_critical = true;
+        }
+    }
+    Ok(())
+}
+
+fn parse_san(c: &mut Certificate, value: &[u8]) -> Option<()> {
+    let mut r0 = Reader::new(value);
+    let mut r = r0.read_nested(der::SEQUENCE)?;
+    if !r0.is_empty() {
+        return None;
+    }
+    while !r.is_empty() {
+        let (tag, v, _) = r.read_any()?;
+        if tag == der::context_primitive(1) {
+            c.emails.push(ascii(v)?);
+        } else if tag == der::context_primitive(2) {
+            c.dns_names.push(ascii(v)?);
+        } else if tag == der::context_primitive(6) {
+            c.uris.push(ascii(v)?);
+        } else if tag == der::context_primitive(7) {
+            if v.len() != 4 && v.len() != 16 {
+                return None;
+            }
+            c.ips.push(v.to_vec());
+        }
+    }
+    Some(())
+}
+
+// The constraints and whether some are of a kind this does not check.
+fn parse_name_constraints(value: &[u8]) -> Option<(NameConstraints, bool)> {
+    let mut nc = NameConstraints {
+        permitted_dns: Vec::new(),
+        excluded_dns: Vec::new(),
+        permitted_ips: Vec::new(),
+        excluded_ips: Vec::new(),
+        other: false,
+    };
+    let mut unhandled = false;
+    let mut r0 = Reader::new(value);
+    let mut r = r0.read_nested(der::SEQUENCE)?;
+    for k in 0u8..2 {
+        if let Some(subtrees) = r.read_optional(der::context(k))? {
+            let mut st = Reader::new(subtrees);
+            while !st.is_empty() {
+                let mut sub = st.read_nested(der::SEQUENCE)?;
+                let (tag, v, _) = sub.read_any()?;
+                if tag == der::context_primitive(2) {
+                    let name = ascii(v)?;
+                    if k == 0 {
+                        nc.permitted_dns.push(name);
+                    } else {
+                        nc.excluded_dns.push(name);
+                    }
+                } else if tag == der::context_primitive(7) {
+                    if v.len() != 8 && v.len() != 32 {
+                        return None;
+                    }
+                    let half = v.len() / 2;
+                    let pair = (v[..half].to_vec(), v[half..].to_vec());
+                    if k == 0 {
+                        nc.permitted_ips.push(pair);
+                    } else {
+                        nc.excluded_ips.push(pair);
+                    }
+                } else if tag == der::context_primitive(1) || tag == der::context_primitive(6) {
+                    nc.other = true;
+                } else {
+                    unhandled = true;
+                }
+            }
+        }
+    }
+    if !r.is_empty() {
+        return None;
+    }
+    Some((nc, unhandled))
+}

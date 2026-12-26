@@ -1,3 +1,4 @@
+#![cfg(feature = "ed25519")]
 // crypto::ed25519 against RFC 8032 (7.1) and outputs of Go's
 // crypto/ed25519 (keys, signatures and verdicts, some tampered).
 

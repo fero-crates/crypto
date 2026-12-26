@@ -1,0 +1,691 @@
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use super::{
+    CertPool, Certificate, Error, ExtKeyUsage, NameConstraints, PublicKey, SignatureAlgorithm,
+    VerifyOptions,
+};
+use crate::{
+    Digest, ed25519, p256, p384,
+    rsa::{Pkcs1v15Sign, Pss},
+    sha2::{Sha256, Sha384, Sha512},
+};
+
+pub(super) fn check_signature(
+    alg: SignatureAlgorithm,
+    signed: &[u8],
+    sig: &[u8],
+    key: &PublicKey,
+) -> Result<(), Error> {
+    match alg {
+        SignatureAlgorithm::Sha1WithRsa | SignatureAlgorithm::EcdsaWithSha1 => {
+            return Err(Error::InsecureAlgorithm(alg));
+        }
+        SignatureAlgorithm::Unknown => return Err(Error::UnsupportedAlgorithm),
+        SignatureAlgorithm::Ed25519 => {
+            // (Go: the key must be Ed25519, the signature over the data.)
+            return match key {
+                PublicKey::Ed25519(k) => {
+                    let ok = ed25519::Signature::from_slice(sig)
+                        .is_ok_and(|s| k.verify(signed, &s).is_ok());
+                    if ok {
+                        Ok(())
+                    } else {
+                        Err(Error::Signature(
+                            "x509: Ed25519 verification failure".to_string(),
+                        ))
+                    }
+                }
+                _ => Err(Error::UnsupportedAlgorithm),
+            };
+        }
+        _ => {}
+    }
+    match key {
+        PublicKey::Rsa(k) => {
+            match alg {
+                SignatureAlgorithm::Sha256WithRsa
+                | SignatureAlgorithm::Sha384WithRsa
+                | SignatureAlgorithm::Sha512WithRsa
+                | SignatureAlgorithm::Sha256WithRsaPss
+                | SignatureAlgorithm::Sha384WithRsaPss
+                | SignatureAlgorithm::Sha512WithRsaPss => {}
+                _ => return Err(Error::UnsupportedAlgorithm),
+            }
+            // Reject weak RSA keys (< 1024 bits) before modular exponentiation.
+            if k.size() < 128 {
+                return Err(Error::InsecureAlgorithm(alg));
+            }
+            let r = match alg {
+                SignatureAlgorithm::Sha256WithRsa => k.verify(
+                    Pkcs1v15Sign::new::<Sha256>(),
+                    Sha256::digest(signed).as_slice(),
+                    sig,
+                ),
+                SignatureAlgorithm::Sha384WithRsa => k.verify(
+                    Pkcs1v15Sign::new::<Sha384>(),
+                    Sha384::digest(signed).as_slice(),
+                    sig,
+                ),
+                SignatureAlgorithm::Sha512WithRsa => k.verify(
+                    Pkcs1v15Sign::new::<Sha512>(),
+                    Sha512::digest(signed).as_slice(),
+                    sig,
+                ),
+                SignatureAlgorithm::Sha256WithRsaPss => {
+                    k.verify(Pss::new::<Sha256>(), Sha256::digest(signed).as_slice(), sig)
+                }
+                SignatureAlgorithm::Sha384WithRsaPss => {
+                    k.verify(Pss::new::<Sha384>(), Sha384::digest(signed).as_slice(), sig)
+                }
+                SignatureAlgorithm::Sha512WithRsaPss => {
+                    k.verify(Pss::new::<Sha512>(), Sha512::digest(signed).as_slice(), sig)
+                }
+                _ => return Err(Error::UnsupportedAlgorithm),
+            };
+            r.map_err(|_e: crate::rsa::Error| -> Error {
+                Error::Signature("crypto/rsa: verification error".to_string())
+            })
+        }
+        PublicKey::P256(k) => {
+            let s = p256::ecdsa::Signature::from_der(sig)
+                .map_err(|_e: crate::ec::Error| -> Error { ecdsa_failure() })?;
+            k.verify_prehash(ecdsa_hash(&alg, signed)?.as_slice(), &s)
+                .map_err(|_e: crate::ec::Error| -> Error { ecdsa_failure() })
+        }
+        PublicKey::P384(k) => {
+            let s = p384::ecdsa::Signature::from_der(sig)
+                .map_err(|_e: crate::ec::Error| -> Error { ecdsa_failure() })?;
+            k.verify_prehash(ecdsa_hash(&alg, signed)?.as_slice(), &s)
+                .map_err(|_e: crate::ec::Error| -> Error { ecdsa_failure() })
+        }
+        PublicKey::Ed25519(_) | PublicKey::Unsupported(_) => Err(Error::UnsupportedAlgorithm),
+    }
+}
+
+fn ecdsa_failure() -> Error {
+    Error::Signature("x509: ECDSA verification failure".to_string())
+}
+
+fn ecdsa_hash(alg: &SignatureAlgorithm, signed: &[u8]) -> Result<Vec<u8>, Error> {
+    match alg {
+        SignatureAlgorithm::EcdsaWithSha256 => Ok(Sha256::digest(signed)),
+        SignatureAlgorithm::EcdsaWithSha384 => Ok(Sha384::digest(signed)),
+        SignatureAlgorithm::EcdsaWithSha512 => Ok(Sha512::digest(signed)),
+        _ => Err(Error::UnsupportedAlgorithm),
+    }
+}
+
+// --- Host names --------------------------------------------------------------
+
+pub(super) fn verify_hostname(c: &Certificate, host: &str) -> Result<(), Error> {
+    let mut ip_text = host;
+    if host.len() >= 3 && host.starts_with('[') && host.ends_with(']') {
+        ip_text = &host[1..host.len() - 1];
+    }
+    if let Ok(ip) = ip_text.parse::<IpAddr>() {
+        let want = ip_bytes(&ip);
+        for candidate in c.ips.iter() {
+            if normalize_ip(candidate.as_slice()) == want {
+                return Ok(());
+            }
+        }
+        return Err(hostname_error(c, host));
+    }
+    let name = host.to_ascii_lowercase();
+    let valid_name = valid_hostname(name.as_str(), false);
+    for pattern in c.dns_names.iter() {
+        if valid_name && valid_hostname(pattern.as_str(), true) {
+            if match_hostnames(pattern.as_str(), name.as_str()) {
+                return Ok(());
+            }
+        } else if !name.is_empty()
+            && name != "."
+            && !pattern.is_empty()
+            && pattern.to_ascii_lowercase() == name
+        {
+            return Ok(());
+        }
+    }
+    Err(hostname_error(c, host))
+}
+
+// Go's HostnameError: the IP addresses for an IP, else the DNS names.
+pub(super) fn hostname_error(c: &Certificate, host: &str) -> Error {
+    let valid: Vec<String> = if host.parse::<IpAddr>().is_ok() {
+        c.ip_addresses()
+            .iter()
+            .map(|a: &IpAddr| -> String { a.to_string() })
+            .collect()
+    } else {
+        c.dns_names.clone()
+    };
+    Error::Hostname {
+        host: host.to_string(),
+        valid,
+    }
+}
+
+fn ip_bytes(ip: &IpAddr) -> Vec<u8> {
+    match ip {
+        IpAddr::V4(a) => a.octets().as_slice().to_vec(),
+        IpAddr::V6(a) => normalize_ip(a.octets().as_slice()),
+    }
+}
+
+// An IPv4-mapped IPv6 address as its IPv4 one (Go's IP.Equal).
+fn normalize_ip(b: &[u8]) -> Vec<u8> {
+    if b.len() == 16 {
+        let mut mapped = b[10] == 0xff && b[11] == 0xff;
+        for i in 0..10 {
+            if b[i] != 0 {
+                mapped = false;
+            }
+        }
+        if mapped {
+            return b[12..].to_vec();
+        }
+    }
+    b.to_vec()
+}
+
+// Go's validHostname: labels of letters, digits, '-' (not first) and '_';
+// a pattern may start with a "*" label.
+fn valid_hostname(host: &str, pattern: bool) -> bool {
+    let h = if !pattern && host.ends_with('.') {
+        &host[..host.len() - 1]
+    } else {
+        host
+    };
+    if h.is_empty() || h.len() > 253 {
+        return false;
+    }
+    let mut i = 0;
+    for part in h.split('.') {
+        if part.is_empty() {
+            return false;
+        }
+        if pattern && i == 0 && part == "*" {
+            i += 1;
+            continue;
+        }
+        let b = part.as_bytes();
+        for j in 0..b.len() {
+            let c = b[j];
+            let ok = (c >= b'a' && c <= b'z')
+                || (c >= b'A' && c <= b'Z')
+                || (c >= b'0' && c <= b'9')
+                || (c == b'-' && j != 0)
+                || c == b'_';
+            if !ok {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+fn match_hostnames(pattern: &str, host: &str) -> bool {
+    let h = if host.ends_with('.') {
+        &host[..host.len() - 1]
+    } else {
+        host
+    };
+    if pattern.is_empty() || h.is_empty() {
+        return false;
+    }
+    let p: Vec<&str> = pattern.split('.').collect();
+    let hs: Vec<&str> = h.split('.').collect();
+    if p.len() != hs.len() {
+        return false;
+    }
+    for i in 0..p.len() {
+        if !(i == 0 && p[i] == "*") && p[i].to_ascii_lowercase() != hs[i] {
+            return false;
+        }
+    }
+    true
+}
+
+// --- Chains ------------------------------------------------------------------
+
+pub(super) fn verify_with_pool(
+    c: &Certificate,
+    roots: &CertPool,
+    opts: &VerifyOptions,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    let now = match opts.current_time {
+        Some(t) => t,
+        None => unix_now(),
+    };
+    if c.unhandled_critical {
+        return Err(Error::UnhandledCriticalExtension);
+    }
+    check_validity(c, now)?;
+    if let Some(h) = &opts.dns_name {
+        if !h.is_empty() {
+            c.verify_hostname(h.as_str())?;
+        }
+    }
+    let mut chains: Vec<Vec<Certificate>> = Vec::new();
+    if roots.contains(c) {
+        let mut one: Vec<Certificate> = Vec::new();
+        one.push(c.clone());
+        chains.push(one);
+    } else {
+        let mut start: Vec<Certificate> = Vec::new();
+        start.push(c.clone());
+        let mut b = Builder {
+            roots,
+            intermediates: &opts.intermediates,
+            now,
+            sig_checks: 0,
+        };
+        chains = b.build(start.as_slice())?;
+    }
+    // Go: the chains whose usages allow the requested ones and whose
+    // names its CAs' constraints allow (certificate policies are not
+    // checked).
+    let mut usages = opts.key_usages.clone();
+    let any = usages.contains(&ExtKeyUsage::Any);
+    if usages.is_empty() {
+        usages.push(ExtKeyUsage::ServerAuth);
+    }
+    let mut ok: Vec<Vec<Certificate>> = Vec::new();
+    let mut constraints_err: Option<Error> = None;
+    for ch in chains.iter() {
+        if !any && !chain_allows(ch.as_slice(), usages.as_slice()) {
+            continue;
+        }
+        if let Err(e) = check_chain_constraints(ch.as_slice()) {
+            if constraints_err.is_none() {
+                constraints_err = Some(Error::CANotAuthorizedForThisName(e));
+            }
+            continue;
+        }
+        ok.push(ch.clone());
+    }
+    if ok.is_empty() {
+        if let Some(e) = constraints_err {
+            return Err(e);
+        }
+        return Err(Error::IncompatibleUsage);
+    }
+    Ok(ok)
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+// "YYYY-MM-DDTHH:MM:SSZ" of Unix seconds (civil_from_days).
+fn format_time(t: i64) -> String {
+    let days = if t >= 0 {
+        t / 86400
+    } else {
+        (t - 86399) / 86400
+    };
+    let secs = t - days * 86400;
+    let z = days + 719468;
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + (if m <= 2 { 1 } else { 0 });
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, secs / 3600, (secs / 60) % 60, secs % 60)
+}
+
+fn check_validity(c: &Certificate, now: i64) -> Result<(), Error> {
+    if now < c.not_before {
+        return Err(Error::Expired(
+            format!("current time {} is before {}", format_time(now), format_time(c.not_before)),
+        ));
+    }
+    if now > c.not_after {
+        return Err(Error::Expired(
+            format!("current time {} is after {}", format_time(now), format_time(c.not_after)),
+        ));
+    }
+    Ok(())
+}
+
+// Go's matchDomainConstraint: domain is under constraint ("example.com"
+// takes itself and its subdomains, ".example.com" only subdomains).
+fn match_domain_constraint(domain: &str, constraint: &str) -> bool {
+    if constraint.is_empty() {
+        return true;
+    }
+    let mut cons = constraint;
+    let mut must_sub = false;
+    if cons.starts_with('.') {
+        must_sub = true;
+        cons = &cons[1..];
+    }
+    let d: Vec<&str> = domain.split('.').collect();
+    let c: Vec<&str> = cons.split('.').collect();
+    for l in d.iter() {
+        if l.is_empty() {
+            return false;
+        }
+    }
+    if d.len() < c.len() || (must_sub && d.len() == c.len()) {
+        return false;
+    }
+    for i in 0..c.len() {
+        if c[c.len() - 1 - i].to_ascii_lowercase() != d[d.len() - 1 - i].to_ascii_lowercase() {
+            return false;
+        }
+    }
+    true
+}
+
+fn ip_in(ip: &[u8], net: &(Vec<u8>, Vec<u8>)) -> bool {
+    if ip.len() != net.0.len() {
+        return false;
+    }
+    for i in 0..ip.len() {
+        if (ip[i] & net.1[i]) != (net.0[i] & net.1[i]) {
+            return false;
+        }
+    }
+    true
+}
+
+// The name without its first label ("" if it has one label).
+fn trim_first_label(s: &str) -> &str {
+    s.find('.').map_or("", |i| &s[i + 1..])
+}
+
+// Whether one of the constraints takes name; which one.
+fn dns_query(constraints: &[String], name: &str, permitted: bool) -> Option<String> {
+    for c in constraints.iter() {
+        if match_domain_constraint(name, c.as_str()) {
+            return Some(c.clone());
+        }
+    }
+    // An excluded name's wildcard covers it ("*.example.com" and
+    // "bad.example.com"), matched case-insensitively.
+    if !permitted && name.starts_with('*') {
+        let trimmed = trim_first_label(name).to_ascii_lowercase();
+        for c in constraints.iter() {
+            let t = trim_first_label(c.as_str());
+            if !t.is_empty() && t.to_ascii_lowercase() == trimmed {
+                return Some(c.clone());
+            }
+        }
+    }
+    None
+}
+
+fn ip_string(b: &[u8]) -> String {
+    if b.len() == 4 {
+        return IpAddr::V4(Ipv4Addr::new(b[0], b[1], b[2], b[3])).to_string();
+    }
+    let mut s = [0u16; 8];
+    for i in 0..8 {
+        s[i] = ((b[2 * i] as u16) << 8) | (b[2 * i + 1] as u16);
+    }
+    IpAddr::V6(Ipv6Addr::new(
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+    ))
+    .to_string()
+}
+
+// Whether a CA's constraints allow c's names (Go's chainConstraints.check:
+// IP addresses then DNS names, permitted then excluded).
+fn check_constraints(nc: &NameConstraints, c: &Certificate) -> Result<(), String> {
+    for ip in c.ips.iter() {
+        let b = normalize_ip(ip.as_slice());
+        if !nc.permitted_ips.is_empty() {
+            let mut ok = false;
+            for p in nc.permitted_ips.iter() {
+                if ip_in(b.as_slice(), p) {
+                    ok = true;
+                }
+            }
+            if !ok {
+                return Err(
+                    format!("IP address {:?} is not permitted by any constraint", ip_string(b.as_slice())),
+                );
+            }
+        }
+        for e in nc.excluded_ips.iter() {
+            if ip_in(b.as_slice(), e) {
+                return Err(
+                    format!("IP address {:?} is excluded by constraint {:?}", ip_string(b.as_slice()), ip_net_string(e)),
+                );
+            }
+        }
+    }
+    for name in c.dns_names.iter() {
+        let n = name.as_str();
+        if !nc.permitted_dns.is_empty() && dns_query(nc.permitted_dns.as_slice(), n, true).is_none()
+        {
+            return Err(format!("DNS name {:?} is not permitted by any constraint", n));
+        }
+        if let Some(e) = dns_query(nc.excluded_dns.as_slice(), n, false) {
+            return Err(format!("DNS name {:?} is excluded by constraint {:?}", n, e));
+        }
+    }
+    if nc.other && (!c.emails.is_empty() || !c.uris.is_empty()) {
+        return Err("email address and URI constraints are not supported".to_string());
+    }
+    Ok(())
+}
+
+// "10.0.0.0/8" of an (address, mask) pair.
+fn ip_net_string(n: &(Vec<u8>, Vec<u8>)) -> String {
+    let mut ones = 0;
+    for b in n.1.iter() {
+        ones += b.count_ones();
+    }
+    format!("{}/{}", ip_string(n.0.as_slice()), ones)
+}
+
+// Go's checkChainConstraints: each certificate's names (if it has the
+// extension) against the constraints of every CA above it.
+fn check_chain_constraints(chain: &[Certificate]) -> Result<(), String> {
+    for i in 0..chain.len() {
+        if chain[i].raw_san.is_some() {
+            let mut j = i + 1;
+            while j < chain.len() {
+                if let Some(nc) = &chain[j].constraints {
+                    check_constraints(nc, &chain[i])?;
+                }
+                j += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+// Go's checkChainForKeyUsage: every certificate with extended key usages
+// allows each of usages (from the root down; Any allows all).
+pub(super) fn chain_allows(chain: &[Certificate], usages: &[ExtKeyUsage]) -> bool {
+    let mut left: Vec<ExtKeyUsage> = usages.to_vec();
+    let mut i = chain.len();
+    while i > 0 {
+        i -= 1;
+        let c = &chain[i];
+        if c.ext_key_usage.is_empty() || c.ext_key_usage.contains(&ExtKeyUsage::Any) {
+            continue;
+        }
+        let mut keep: Vec<ExtKeyUsage> = Vec::new();
+        for u in left.iter() {
+            let mut ok = c.ext_key_usage.contains(u);
+            // (Old CAs: the server-gated-crypto usages stand for
+            // ServerAuth.)
+            if !ok && *u == ExtKeyUsage::ServerAuth {
+                ok = c
+                    .ext_key_usage
+                    .contains(&ExtKeyUsage::NetscapeServerGatedCrypto)
+                    || c.ext_key_usage
+                        .contains(&ExtKeyUsage::MicrosoftServerGatedCrypto);
+            }
+            if ok {
+                keep.push(u.clone());
+            }
+        }
+        if keep.is_empty() {
+            return false;
+        }
+        left = keep;
+    }
+    true
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes.iter() {
+        out.push(HEX[(*b >> 4) as usize] as char);
+        out.push(HEX[(*b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+// A certificate's name in messages: the common name, else the first
+// organization, else the serial number.
+fn candidate_name(c: &Certificate) -> String {
+    let cn = c.subject.common_name();
+    if !cn.is_empty() {
+        return cn.to_string();
+    }
+    let o = c.subject.organization();
+    if !o.is_empty() {
+        return o[0].to_string();
+    }
+    format!("serial:{}", hex_encode(c.serial.as_slice()))
+}
+
+// At most this many signature checks a verification (Go's
+// maxChainSignatureChecks).
+const MAX_SIG_CHECKS: usize = 100;
+
+struct Builder<'a> {
+    roots: &'a CertPool,
+    intermediates: &'a CertPool,
+    now: i64,
+    sig_checks: usize,
+}
+
+// Go's alreadyInChain: the same subject, key and alternative names as one
+// of the chain.
+fn already_in_chain(c: &Certificate, chain: &[Certificate]) -> bool {
+    for x in chain.iter() {
+        if x.raw_subject == c.raw_subject && x.raw_spki == c.raw_spki && x.raw_san == c.raw_san {
+            return true;
+        }
+    }
+    false
+}
+
+impl<'a> Builder<'a> {
+    // Every chain that extends chain (whose last is the certificate to
+    // find a parent of) to a root, as Go's buildChains, errors included:
+    // when none, the error of the last candidate that failed its checks
+    // as a parent (not its signature), else UnknownAuthority with why the
+    // first candidate failed.
+    fn build(&mut self, chain: &[Certificate]) -> Result<Vec<Vec<Certificate>>, Error> {
+        let mut out: Vec<Vec<Certificate>> = Vec::new();
+        let mut err: Option<Error> = None;
+        let mut hint: Option<(Error, String)> = None;
+        let c = chain[chain.len() - 1].clone();
+        let mut k = 0;
+        while k < 2 {
+            let pool = if k == 0 {
+                self.roots
+            } else {
+                self.intermediates
+            };
+            let is_root = k == 0;
+            k += 1;
+            let parents = pool.find_parents(&c);
+            for cand in parents.iter() {
+                if already_in_chain(cand, chain) {
+                    continue;
+                }
+                self.sig_checks += 1;
+                if self.sig_checks > MAX_SIG_CHECKS {
+                    err = Some(Error::Parse(
+                        "signature check attempts limit reached while verifying certificate chain"
+                            .to_string(),
+                    ));
+                    continue;
+                }
+                if let Err(e) = c.check_signature_from(cand) {
+                    if hint.is_none() {
+                        hint = Some((e, candidate_name(cand)));
+                    }
+                    continue;
+                }
+                if let Err(e) = self.valid_parent(cand, chain, is_root) {
+                    if hint.is_none() {
+                        hint = Some((e.clone(), candidate_name(cand)));
+                    }
+                    err = Some(e);
+                    continue;
+                }
+                err = None;
+                let mut next = chain.to_vec();
+                next.push(cand.clone());
+                if is_root {
+                    out.push(next);
+                } else {
+                    match self.build(next.as_slice()) {
+                        Ok(chs) => {
+                            for ch in chs.iter() {
+                                out.push(ch.clone());
+                            }
+                        }
+                        Err(e) => err = Some(e),
+                    }
+                }
+            }
+        }
+        if !out.is_empty() {
+            return Ok(out);
+        }
+        if let Some(e) = err {
+            return Err(e);
+        }
+        match hint {
+            Some((e, name)) => Err(Error::UnknownAuthority {
+                hint: e.to_string(),
+                candidate: name,
+            }),
+            None => Err(Error::UnknownAuthority {
+                hint: String::new(),
+                candidate: String::new(),
+            }),
+        }
+    }
+
+    // Go's isValid for an intermediate or root under chain.
+    fn valid_parent(
+        &self,
+        c: &Certificate,
+        chain: &[Certificate],
+        is_root: bool,
+    ) -> Result<(), Error> {
+        if c.unhandled_critical {
+            return Err(Error::UnhandledCriticalExtension);
+        }
+        check_validity(c, self.now)?;
+        if !is_root && (!c.basic_constraints_valid || !c.is_ca) {
+            return Err(Error::NotAuthorizedToSign);
+        }
+        if c.basic_constraints_valid && c.max_path_len >= 0 {
+            let intermediates = (chain.len() - 1) as i64;
+            if intermediates > c.max_path_len {
+                return Err(Error::TooManyIntermediates);
+            }
+        }
+        Ok(())
+    }
+}

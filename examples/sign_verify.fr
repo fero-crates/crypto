@@ -1,0 +1,30 @@
+#[cfg(all(feature = "ed25519", feature = "p256"))]
+fn main() {
+    use crypto::{
+        ed25519::SigningKey as EdSigningKey,
+        p256::ecdsa::{Signature as P256Signature, SigningKey as P256SigningKey},
+    };
+    use hex;
+    use rand::rngs::OsRng;
+
+    let message = b"sign this document";
+
+    // Ed25519 deterministic signature.
+    let ed_key = EdSigningKey::generate(&mut OsRng);
+    let ed_sig = ed_key.sign(message);
+    ed_key.verifying_key().verify(message, &ed_sig).unwrap();
+    println!("Ed25519 signature: {}", hex::encode(ed_sig.to_bytes()));
+
+    // P-256 ECDSA signature serialized as DER.
+    let ec_key = P256SigningKey::random();
+    let ec_sig = ec_key.sign(message);
+    let der = ec_sig.to_der();
+    let parsed = P256Signature::from_der(der.as_slice()).unwrap();
+    ec_key.verifying_key().verify(message, &parsed).unwrap();
+    println!("P-256 DER signature ({} bytes): {}", der.len(), hex::encode(&der));
+}
+
+#[cfg(not(all(feature = "ed25519", feature = "p256")))]
+fn main() {
+    println!("Enable features `ed25519` and `p256` to run this example.");
+}

@@ -11,10 +11,12 @@
 //! # Examples
 //!
 //! ```
+//! # #[cfg(feature = "sha2")]
+//! # fn main() {
 //! use crypto::{
-//!         hmac::{Hmac, Mac},
-//!         sha2::Sha256,
-//!     };
+//!     hmac::{Hmac, Mac},
+//!     sha2::Sha256,
+//! };
 //! use hex;
 //!
 //! type HmacSha256 = Hmac<Sha256>;
@@ -28,6 +30,9 @@
 //! let mut check = HmacSha256::new_from_slice(b"Jefe").unwrap();
 //! check.update(b"what do ya want for nothing?");
 //! assert!(check.verify_slice(&tag).is_ok());
+//! # }
+//! # #[cfg(not(feature = "sha2"))]
+//! # fn main() {}
 //! ```
 
 use std::{
@@ -75,6 +80,8 @@ impl Error for MacError {}
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "sha1")]
+/// # fn main() {
 /// use crypto::{
 ///     hmac::{Hmac, Mac},
 ///     sha1::Sha1,
@@ -86,6 +93,9 @@ impl Error for MacError {}
 ///     .chain_update(b"The quick brown fox ")
 ///     .chain_update(b"jumps over the lazy dog");
 /// assert_eq!(hex::encode(mac.finalize()), "de7c9b85b8b78aa6bc8a7a36f70a90701c9db4d9");
+/// # }
+/// # #[cfg(not(feature = "sha1"))]
+/// # fn main() {}
 /// ```
 pub trait Mac: Sized {
     /// Creates a MAC keyed with `key`.
@@ -124,6 +134,8 @@ pub trait Mac: Sized {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "sha2")]
+    /// # fn main() {
     /// use crypto::{
     ///     hmac::{Hmac, Mac},
     ///     sha2::Sha256,
@@ -143,6 +155,9 @@ pub trait Mac: Sized {
     ///     .chain_update(b"msh")
     ///     .verify_slice(&tag);
     /// assert!(bad.is_err());
+    /// # }
+    /// # #[cfg(not(feature = "sha2"))]
+    /// # fn main() {}
     /// ```
     fn verify_slice(self, tag: &[u8]) -> Result<(), MacError> {
         let t = self.finalize();
@@ -198,6 +213,8 @@ pub trait Mac: Sized {
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "sha2")]
+/// # fn main() {
 /// use crypto::{
 ///     hmac::{Hmac, Mac},
 ///     sha2::Sha256,
@@ -206,6 +223,9 @@ pub trait Mac: Sized {
 /// let mut mac = Hmac::<Sha256>::new_from_slice(b"secret").unwrap();
 /// mac.update(b"message");
 /// assert_eq!(mac.finalize().len(), 32);
+/// # }
+/// # #[cfg(not(feature = "sha2"))]
+/// # fn main() {}
 /// ```
 #[derive(Clone)]
 pub struct Hmac<D: Digest> {

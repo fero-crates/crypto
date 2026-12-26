@@ -195,10 +195,18 @@ fn pick(c: u64, a: &[u64], b: &[u64], out: &mut [u64]) {
 
 impl Modulus {
     /// The modulus of big-endian bytes (odd, above 1).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `be` is empty, represents an even number, or is less than or
+    /// equal to 1.
     pub fn new(be: &[u8]) -> Modulus {
         let mut nb = be;
         while nb.len() > 1 && nb[0] == 0 {
             nb = &nb[1..];
+        }
+        if nb.is_empty() || (nb[nb.len() - 1] & 1) == 0 || (nb.len() == 1 && nb[0] <= 1) {
+            std::panic::panic!("nat::Modulus::new: modulus must be odd and greater than 1");
         }
         let n = (nb.len() + 7) / 8;
         let m = be_to_limbs(nb, n);

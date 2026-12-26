@@ -1,3 +1,10 @@
+#![cfg(all(
+    feature = "x509",
+    feature = "rsa",
+    feature = "p256",
+    feature = "p384",
+    feature = "sha2"
+))]
 // Signing: keys made by Go 1.26 in every PEM form (PKCS#8, PKCS#1, SEC 1)
 // parse to the same keys; RSA PKCS#1 v1.5 signatures equal Go's (they are
 // deterministic); Go's ECDSA signatures verify under the parsed keys'

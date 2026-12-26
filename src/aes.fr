@@ -35,7 +35,9 @@ use std::{
     vec::Vec,
 };
 
-use super::{be32, debug_on, put_be32};
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+use super::debug_on;
+use super::{be32, put_be32};
 use crate::aead::InvalidLength;
 
 const SBOX: [u8; 256] = [
@@ -155,17 +157,22 @@ fn detect() -> bool {
     (caps & (1 << 3)) != 0 && (caps & (1 << 4)) != 0
 }
 
-#[cfg(not(any(
-    target_arch = "x86_64",
-    all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux"))
-)))]
+#[cfg(all(
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    not(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux"))
+    ))
+))]
 fn detect() -> bool {
     false
 }
 
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 static HW: LazyLock<bool> = LazyLock::new(detect_now);
 
 // (FERO_DEBUG=noaes: the software code even with the instructions, to test it.)
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 fn detect_now() -> bool {
     if debug_on("noaes") {
         return false;
@@ -175,11 +182,31 @@ fn detect_now() -> bool {
 
 /// Whether AES and carry-less multiplication run on the CPU's instructions
 /// (AES-NI and PCLMULQDQ, or arm64's AES and PMULL).
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 pub fn has_hardware() -> bool {
     *LazyLock::force(&HW)
 }
 
+/// Whether AES and carry-less multiplication run on the CPU's instructions
+/// (AES-NI and PCLMULQDQ, or arm64's AES and PMULL).
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+pub fn has_hardware() -> bool {
+    false
+}
+
 // --- The cipher --------------------------------------------------------------
+
+fn zeroize_u32(buf: &mut [u32]) {
+    let p = buf.as_mut_ptr();
+    let n = buf.len();
+    let mut i = 0;
+    while i < n {
+        unsafe {
+            std::ptr::write_volatile(p.add(i), 0u32);
+        }
+        i += 1;
+    }
+}
 
 /// An expanded AES key of any size.
 #[derive(Clone)]
@@ -187,9 +214,28 @@ pub(crate) struct Key {
     rounds: usize,
     /// The round keys as words (software).
     ek: Vec<u32>,
-    /// The same as bytes (the instructions).
+    /// The same as bytes (the hardware instructions; empty when `!hw`).
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     xk: Vec<u8>,
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     hw: bool,
+}
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        zeroize_u32(self.ek.as_mut_slice());
+        self.zeroize_hw();
+    }
+}
+
+impl Key {
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn zeroize_hw(&mut self) {
+        crate::zeroize_bytes(self.xk.as_mut_slice());
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn zeroize_hw(&mut self) {}
 }
 
 fn sub_word(w: u32) -> u32 {
@@ -226,47 +272,103 @@ impl Key {
             ek.push(ek[i - nk] ^ t);
             i += 1;
         }
-        let mut xk: Vec<u8> = Vec::with_capacity(4 * total);
-        for j in 0..ek.len() {
-            let w = ek[j];
-            xk.push((w >> 24) as u8);
-            xk.push((w >> 16) as u8);
-            xk.push((w >> 8) as u8);
-            xk.push(w as u8);
+        Ok(Key::from_expanded(rounds, ek))
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn from_expanded(rounds: usize, ek: Vec<u32>) -> Key {
+        let hw = has_hardware();
+        let mut xk: Vec<u8> = if hw {
+            Vec::with_capacity(4 * ek.len())
+        } else {
+            Vec::new()
+        };
+        if hw {
+            for j in 0..ek.len() {
+                let w = ek[j];
+                xk.push((w >> 24) as u8);
+                xk.push((w >> 16) as u8);
+                xk.push((w >> 8) as u8);
+                xk.push(w as u8);
+            }
         }
-        Ok(Key {
-            rounds,
-            ek,
-            xk,
-            hw: has_hardware(),
-        })
+        Key { rounds, ek, xk, hw }
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn from_expanded(rounds: usize, ek: Vec<u32>) -> Key {
+        Key { rounds, ek }
     }
 
     /// The same key run in software even with the CPU's instructions (to
     /// compare the two).
-    #[cfg(test)]
+    #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub(crate) fn software(&self) -> Key {
         Key {
             rounds: self.rounds,
             ek: self.ek.clone(),
-            xk: self.xk.clone(),
+            xk: Vec::new(),
             hw: false,
         }
     }
 
+    /// The same key run in software even with the CPU's instructions (to
+    /// compare the two).
+    #[cfg(all(test, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    pub(crate) fn software(&self) -> Key {
+        self.clone()
+    }
+
     /// Whether it runs on the CPU's instructions.
+    #[cfg(all(
+        feature = "aes-gcm",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
     pub(crate) fn hardware(&self) -> bool {
         self.hw
     }
 
     /// The number of rounds (10, 12 or 14).
+    #[cfg(all(
+        feature = "aes-gcm",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
     pub(crate) fn rounds(&self) -> usize {
         self.rounds
     }
 
     /// The round keys as bytes (16 each, rounds + 1 of them).
+    #[cfg(all(
+        feature = "aes-gcm",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
     pub(crate) fn round_keys(&self) -> &[u8] {
         self.xk.as_slice()
+    }
+
+    #[inline(always)]
+    fn round_key_byte(&self, round: usize, i: usize) -> u8 {
+        (self.ek[4 * round + (i >> 2)] >> (24 - 8 * (i & 3))) as u8
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn try_hw_encrypt_blocks(&self, src: &[u8], dst: &mut [u8], n: usize) -> bool {
+        if !self.hw {
+            return false;
+        }
+        aes_encrypt_blocks(
+            self.xk.as_ptr(),
+            self.rounds,
+            src.as_ptr(),
+            dst.as_mut_ptr(),
+            n,
+        );
+        true
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn try_hw_encrypt_blocks(&self, _src: &[u8], _dst: &mut [u8], _n: usize) -> bool {
+        false
     }
 
     /// Encrypts n = src.len() / 16 blocks from src to dst (as long).
@@ -275,11 +377,7 @@ impl Key {
         if dst.len() < 16 * n {
             std::panic::panic!("aes: the destination is too short");
         }
-        if n == 0 {
-            return;
-        }
-        if self.hw {
-            hw_encrypt(self.xk.as_slice(), self.rounds, src, dst, n);
+        if n == 0 || self.try_hw_encrypt_blocks(src, dst, n) {
             return;
         }
         let t = LazyLock::force(&TABLES);
@@ -351,7 +449,7 @@ impl Key {
         let mut s: [u8; 16] = [0; 16];
         let mut i = 0;
         while i < 16 {
-            s[i] = block[i] ^ self.xk[16 * self.rounds + i];
+            s[i] = block[i] ^ self.round_key_byte(self.rounds, i);
             i += 1;
         }
         let mut r = self.rounds;
@@ -369,7 +467,7 @@ impl Key {
             // AddRoundKey.
             i = 0;
             while i < 16 {
-                t[i] = t[i] ^ self.xk[16 * r + i];
+                t[i] = t[i] ^ self.round_key_byte(r, i);
                 i += 1;
             }
             // InvMixColumns (not after the first round key).
@@ -396,14 +494,6 @@ impl Key {
         }
     }
 }
-
-#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-fn hw_encrypt(xk: &[u8], rounds: usize, src: &[u8], dst: &mut [u8], n: usize) {
-    aes_encrypt_blocks(xk.as_ptr(), rounds, src.as_ptr(), dst.as_mut_ptr(), n);
-}
-
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-fn hw_encrypt(_xk: &[u8], _rounds: usize, _src: &[u8], _dst: &mut [u8], _n: usize) {}
 
 /// The AES-128 block cipher (16-byte keys, 16-byte blocks).
 ///
@@ -442,16 +532,28 @@ impl Aes128 {
     }
 
     /// Encrypts a 16-byte block in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `block` is shorter than 16 bytes.
     pub fn encrypt_block(&self, block: &mut [u8]) {
         self.key.encrypt_block(block);
     }
 
     /// Decrypts a 16-byte block in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `block` is shorter than 16 bytes.
     pub fn decrypt_block(&self, block: &mut [u8]) {
         self.key.decrypt_block(block);
     }
 
     /// Encrypts whole blocks from src to dst.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst` is shorter than `(src.len() / 16) * 16` bytes.
     pub fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
         self.key.encrypt_blocks(src, dst);
     }
@@ -494,16 +596,28 @@ impl Aes192 {
     }
 
     /// Encrypts a 16-byte block in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `block` is shorter than 16 bytes.
     pub fn encrypt_block(&self, block: &mut [u8]) {
         self.key.encrypt_block(block);
     }
 
     /// Decrypts a 16-byte block in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `block` is shorter than 16 bytes.
     pub fn decrypt_block(&self, block: &mut [u8]) {
         self.key.decrypt_block(block);
     }
 
     /// Encrypts whole blocks from src to dst.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst` is shorter than `(src.len() / 16) * 16` bytes.
     pub fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
         self.key.encrypt_blocks(src, dst);
     }
@@ -547,16 +661,28 @@ impl Aes256 {
     }
 
     /// Encrypts a 16-byte block in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `block` is shorter than 16 bytes.
     pub fn encrypt_block(&self, block: &mut [u8]) {
         self.key.encrypt_block(block);
     }
 
     /// Decrypts a 16-byte block in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `block` is shorter than 16 bytes.
     pub fn decrypt_block(&self, block: &mut [u8]) {
         self.key.decrypt_block(block);
     }
 
     /// Encrypts whole blocks from src to dst.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst` is shorter than `(src.len() / 16) * 16` bytes.
     pub fn encrypt_blocks(&self, src: &[u8], dst: &mut [u8]) {
         self.key.encrypt_blocks(src, dst);
     }

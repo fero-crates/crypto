@@ -1,0 +1,207 @@
+use super::{Certificate, Error, PublicKey};
+use crate::{
+    der::{self, Reader},
+    ed25519, p256, p384,
+};
+
+// Kept unboxed to preserve direct pattern matching on `PrivateKey::Rsa(RsaPrivateKey)`.
+/// A private key of a certificate.
+#[allow(large_enum_variant)]
+#[derive(Clone)]
+pub enum PrivateKey {
+    /// An RSA key.
+    Rsa(crate::rsa::RsaPrivateKey),
+    /// An ECDSA key on P-256.
+    P256(p256::ecdsa::SigningKey),
+    /// An ECDSA key on P-384.
+    P384(p384::ecdsa::SigningKey),
+    /// An Ed25519 key.
+    Ed25519(ed25519::SigningKey),
+}
+
+impl PrivateKey {
+    /// The key's public half.
+    pub fn public_key(&self) -> PublicKey {
+        match self {
+            PrivateKey::Rsa(k) => PublicKey::Rsa(k.to_public_key()),
+            PrivateKey::P256(k) => PublicKey::P256(k.verifying_key()),
+            PrivateKey::P384(k) => PublicKey::P384(k.verifying_key()),
+            PrivateKey::Ed25519(k) => PublicKey::Ed25519(k.verifying_key()),
+        }
+    }
+
+    /// Whether this is cert's key.
+    pub fn matches(&self, cert: &Certificate) -> bool {
+        match (self, cert.public_key()) {
+            (PrivateKey::Rsa(k), PublicKey::Rsa(p)) => {
+                k.to_public_key().n() == p.n() && k.to_public_key().e() == p.e()
+            }
+            (PrivateKey::P256(k), PublicKey::P256(p)) => {
+                k.verifying_key().to_sec1_bytes() == p.to_sec1_bytes()
+            }
+            (PrivateKey::P384(k), PublicKey::P384(p)) => {
+                k.verifying_key().to_sec1_bytes() == p.to_sec1_bytes()
+            }
+            (PrivateKey::Ed25519(k), PublicKey::Ed25519(p)) => k.verifying_key() == p,
+            _ => false,
+        }
+    }
+}
+
+fn key_err(what: &str) -> Error {
+    Error::Parse(what.to_string())
+}
+
+/// A PKCS#8 PrivateKeyInfo's key (RSA, ECDSA on P-256 or P-384, Ed25519).
+pub fn parse_pkcs8_private_key(der_bytes: &[u8]) -> Result<PrivateKey, Error> {
+    let mut top = Reader::new(der_bytes);
+    let mut r = top
+        .read_nested(der::SEQUENCE)
+        .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
+    if !top.is_empty() {
+        return Err(key_err("malformed PKCS#8 private key"));
+    }
+    if r.read_i64() != Some(0) {
+        return Err(key_err("unsupported PKCS#8 version"));
+    }
+    let mut alg = r
+        .read_nested(der::SEQUENCE)
+        .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
+    let oid = der::oid_string(
+        alg.read_oid()
+            .ok_or_else(|| key_err("malformed PKCS#8 private key"))?,
+    );
+    let inner = r
+        .read(der::OCTET_STRING)
+        .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
+    r.skip_optional(der::context(0))
+        .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
+    if !r.is_empty() {
+        return Err(key_err("malformed PKCS#8 private key"));
+    }
+    if oid == "1.2.840.113549.1.1.1" {
+        alg.skip_optional(der::NULL)
+            .ok_or_else(|| key_err("malformed PKCS#8 private key"))?;
+        if !alg.is_empty() {
+            return Err(key_err("malformed PKCS#8 private key"));
+        }
+        return Ok(PrivateKey::Rsa(parse_pkcs1_private_key(inner)?));
+    }
+    if oid == "1.2.840.10045.2.1" {
+        let curve = match alg.read_oid() {
+            Some(o) => der::oid_string(o),
+            None => return Err(key_err("PKCS#8 EC key without a named curve")),
+        };
+        if !alg.is_empty() {
+            return Err(key_err("malformed PKCS#8 private key"));
+        }
+        return ec_key(inner, curve.as_str());
+    }
+    if oid == "1.3.101.112" {
+        // RFC 8410: no parameters; the seed as an OCTET STRING inside.
+        if !alg.is_empty() {
+            return Err(key_err("x509: invalid Ed25519 private key parameters"));
+        }
+        let mut ir = Reader::new(inner);
+        let seed = ir
+            .read(der::OCTET_STRING)
+            .ok_or_else(|| key_err("x509: invalid Ed25519 private key: malformed"))?;
+        if !ir.is_empty() {
+            return Err(key_err("x509: invalid Ed25519 private key: malformed"));
+        }
+        if seed.len() != 32 {
+            return Err(Error::Parse(
+                format!("x509: invalid Ed25519 private key length: {}", seed.len()),
+            ));
+        }
+        let mut b: [u8; 32] = [0; 32];
+        b.as_mut_slice().copy_from_slice(seed);
+        return Ok(PrivateKey::Ed25519(ed25519::SigningKey::from_bytes(&b)));
+    }
+    Err(Error::Parse(
+        format!("PKCS#8 wrapping contained private key with unknown algorithm: {}", oid),
+    ))
+}
+
+/// A PKCS#1 RSAPrivateKey.
+pub fn parse_pkcs1_private_key(der_bytes: &[u8]) -> Result<crate::rsa::RsaPrivateKey, Error> {
+    crate::rsa::RsaPrivateKey::from_pkcs1_der(der_bytes).map_err(|e: crate::rsa::Error| -> Error {
+        Error::Parse(format!("invalid RSA private key: {}", e))
+    })
+}
+
+/// A SEC 1 ECPrivateKey (with its curve).
+pub fn parse_ec_private_key(der_bytes: &[u8]) -> Result<PrivateKey, Error> {
+    ec_key(der_bytes, "")
+}
+
+// A SEC 1 ECPrivateKey: SEQUENCE { version 1, privateKey OCTET STRING,
+// [0] curve OID, [1] publicKey } (the curve given outside or in [0]).
+fn ec_key(der_bytes: &[u8], curve: &str) -> Result<PrivateKey, Error> {
+    let mut top = Reader::new(der_bytes);
+    let mut r = top
+        .read_nested(der::SEQUENCE)
+        .ok_or_else(|| key_err("malformed EC private key"))?;
+    if !top.is_empty() {
+        return Err(key_err("malformed EC private key"));
+    }
+    if r.read_i64() != Some(1) {
+        return Err(key_err("unknown EC private key version"));
+    }
+    let d = r
+        .read(der::OCTET_STRING)
+        .ok_or_else(|| key_err("malformed EC private key"))?;
+    let mut c = curve.to_string();
+    if let Some(params) = r
+        .read_optional(der::context(0))
+        .ok_or_else(|| key_err("malformed EC private key"))?
+    {
+        let mut pr = Reader::new(params);
+        c = der::oid_string(
+            pr.read_oid()
+                .ok_or_else(|| key_err("malformed EC private key"))?,
+        );
+        if !pr.is_empty() {
+            return Err(key_err("malformed EC private key"));
+        }
+    }
+    r.skip_optional(der::context(1))
+        .ok_or_else(|| key_err("malformed EC private key"))?;
+    if !r.is_empty() {
+        return Err(key_err("malformed EC private key"));
+    }
+    if c == "1.2.840.10045.3.1.7" {
+        return Ok(PrivateKey::P256(
+            p256::ecdsa::SigningKey::from_bytes(d).map_err(|_e: crate::ec::Error| -> Error {
+                key_err("invalid P-256 private key")
+            })?,
+        ));
+    }
+    if c == "1.3.132.0.34" {
+        return Ok(PrivateKey::P384(
+            p384::ecdsa::SigningKey::from_bytes(d).map_err(|_e: crate::ec::Error| -> Error {
+                key_err("invalid P-384 private key")
+            })?,
+        ));
+    }
+    Err(Error::Parse(format!("unsupported elliptic curve {}", c)))
+}
+
+/// The key of the first "PRIVATE KEY" (PKCS#8), "RSA PRIVATE KEY"
+/// (PKCS#1) or "EC PRIVATE KEY" (SEC 1) block of PEM text.
+pub fn parse_private_key_pem(pem: &[u8]) -> Result<PrivateKey, Error> {
+    let blocks = pem::parse_many(pem)
+        .map_err(|e: pem::PemError| -> Error { Error::Parse(e.to_string()) })?;
+    for p in blocks.iter() {
+        if p.tag() == "PRIVATE KEY" {
+            return parse_pkcs8_private_key(p.contents());
+        }
+        if p.tag() == "RSA PRIVATE KEY" {
+            return Ok(PrivateKey::Rsa(parse_pkcs1_private_key(p.contents())?));
+        }
+        if p.tag() == "EC PRIVATE KEY" {
+            return parse_ec_private_key(p.contents());
+        }
+    }
+    Err(key_err("no private key block in PEM"))
+}

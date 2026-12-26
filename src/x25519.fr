@@ -48,6 +48,7 @@ const SQRT_M1: Fe = Fe {
 // wrapping), so the arithmetic wraps unchecked, as Go's fe_generic.go.
 
 // x0*y0 + ... + x4*y4 as (lo, hi) words.
+// Field multiplication accumulates 5 limb pairs (10 scalar arguments) in registers.
 #[inline(always)]
 #[allow(too_many_arguments)]
 fn mac5(
@@ -526,6 +527,10 @@ pub const X25519_BASEPOINT_BYTES: [u8; 32] = [
 /// u-coordinate `u` (RFC 7748 section 5). Both are 32 bytes,
 /// little-endian.
 ///
+/// # Panics
+///
+/// Panics if `k` or `u` is not 32 bytes long.
+///
 /// # Examples
 ///
 /// RFC 7748, section 5.2, the first test vector:
@@ -623,6 +628,12 @@ pub struct StaticSecret {
     k: [u8; 32],
 }
 
+impl Drop for StaticSecret {
+    fn drop(&mut self) {
+        crate::zeroize_bytes(self.k.as_mut_slice());
+    }
+}
+
 impl StaticSecret {
     /// Generates a random secret with the operating system's random source.
     pub fn random() -> StaticSecret {
@@ -636,10 +647,10 @@ impl StaticSecret {
     ///
     /// # Panics
     ///
-    /// If `b` is shorter than 32 bytes.
+    /// If `b` is not 32 bytes long.
     pub fn from_bytes(b: &[u8]) -> StaticSecret {
         let mut k: [u8; 32] = [0; 32];
-        k.copy_from_slice(&b[..32]);
+        k.copy_from_slice(b);
         StaticSecret { k }
     }
 
@@ -671,10 +682,10 @@ impl PublicKey {
     ///
     /// # Panics
     ///
-    /// If `b` is shorter than 32 bytes.
+    /// If `b` is not 32 bytes long.
     pub fn from_bytes(b: &[u8]) -> PublicKey {
         let mut u: [u8; 32] = [0; 32];
-        u.copy_from_slice(&b[..32]);
+        u.copy_from_slice(b);
         PublicKey { u }
     }
 
@@ -704,6 +715,12 @@ impl<'a> From<&'a StaticSecret> for PublicKey {
 #[derive(Clone)]
 pub struct SharedSecret {
     s: [u8; 32],
+}
+
+impl Drop for SharedSecret {
+    fn drop(&mut self) {
+        crate::zeroize_bytes(self.s.as_mut_slice());
+    }
 }
 
 impl SharedSecret {

@@ -1,13 +1,7 @@
+#[cfg(any(feature = "sha2", feature = "aes-gcm", feature = "chacha20poly1305"))]
 use std::bench::{Bencher, black_box};
 
-use crypto::{
-    aead::{Aead, KeyInit, Payload},
-    aes_gcm::Aes256Gcm,
-    chacha20poly1305::ChaCha20Poly1305,
-    hmac::{Hmac, Mac},
-    sha2::{Digest, Sha256, Sha512},
-};
-
+#[cfg(any(feature = "sha2", feature = "aes-gcm", feature = "chacha20poly1305"))]
 fn make_bytes(len: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(len);
     let mut x: u32 = 0xCAFE_BABE;
@@ -18,8 +12,11 @@ fn make_bytes(len: usize) -> Vec<u8> {
     out
 }
 
+#[cfg(feature = "sha2")]
 #[bench]
 fn sha256_16k(b: &mut Bencher) {
+    use crypto::sha2::{Digest, Sha256};
+
     let data = make_bytes(16 * 1024);
     b.set_bytes(data.len() as u64);
     b.iter(|| {
@@ -28,8 +25,11 @@ fn sha256_16k(b: &mut Bencher) {
     });
 }
 
+#[cfg(feature = "sha2")]
 #[bench]
 fn sha512_16k(b: &mut Bencher) {
+    use crypto::sha2::{Digest, Sha512};
+
     let data = make_bytes(16 * 1024);
     b.set_bytes(data.len() as u64);
     b.iter(|| {
@@ -38,8 +38,14 @@ fn sha512_16k(b: &mut Bencher) {
     });
 }
 
+#[cfg(all(feature = "hmac", feature = "sha2"))]
 #[bench]
 fn hmac_sha256_16k(b: &mut Bencher) {
+    use crypto::{
+        hmac::{Hmac, Mac},
+        sha2::Sha256,
+    };
+
     let key = [0x3Au8; 32];
     let data = make_bytes(16 * 1024);
     b.set_bytes(data.len() as u64);
@@ -51,8 +57,14 @@ fn hmac_sha256_16k(b: &mut Bencher) {
     });
 }
 
+#[cfg(feature = "aes-gcm")]
 #[bench]
 fn aes256_gcm_encrypt_16k(b: &mut Bencher) {
+    use crypto::{
+        aead::{Aead, KeyInit, Payload},
+        aes_gcm::Aes256Gcm,
+    };
+
     let key = [0x11u8; 32];
     let nonce = [0x22u8; 12];
     let aad = b"fero-crypto-bench-v1";
@@ -74,8 +86,14 @@ fn aes256_gcm_encrypt_16k(b: &mut Bencher) {
     });
 }
 
+#[cfg(feature = "chacha20poly1305")]
 #[bench]
 fn chacha20poly1305_encrypt_16k(b: &mut Bencher) {
+    use crypto::{
+        aead::{Aead, KeyInit, Payload},
+        chacha20poly1305::ChaCha20Poly1305,
+    };
+
     let key = [0x44u8; 32];
     let nonce = [0x55u8; 12];
     let aad = b"fero-crypto-bench-v1";

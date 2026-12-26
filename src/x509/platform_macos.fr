@@ -1,0 +1,279 @@
+// The platform's verifier on macOS (Security.framework, as Go).
+
+use super::{CertPool, Certificate, Error, ExtKeyUsage, VerifyOptions, bad, verify};
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFDataCreate(alloc: usize, bytes: *const u8, len: isize) -> usize;
+    fn CFDataGetLength(d: usize) -> isize;
+    fn CFDataGetBytePtr(d: usize) -> *const u8;
+    fn CFArrayCreateMutable(alloc: usize, cap: isize, callbacks: usize) -> usize;
+    fn CFArrayAppendValue(a: usize, v: usize);
+    fn CFArrayGetCount(a: usize) -> isize;
+    fn CFArrayGetValueAtIndex(a: usize, i: isize) -> usize;
+    fn CFRelease(x: usize);
+    fn CFStringCreateWithBytes(
+        alloc: usize,
+        bytes: *const u8,
+        len: isize,
+        encoding: u32,
+        external: u8,
+    ) -> usize;
+    fn CFStringGetLength(s: usize) -> isize;
+    // (The CFRange argument as its two words.)
+    fn CFStringGetBytes(
+        s: usize,
+        loc: isize,
+        len: isize,
+        encoding: u32,
+        loss: u8,
+        external: u8,
+        buf: *mut u8,
+        max: isize,
+        used: *mut isize,
+    ) -> isize;
+    fn CFDateCreate(alloc: usize, at: f64) -> usize;
+    fn CFErrorGetCode(e: usize) -> isize;
+    fn CFErrorCopyDescription(e: usize) -> usize;
+}
+
+#[link(name = "Security", kind = "framework")]
+extern "C" {
+    fn SecCertificateCreateWithData(alloc: usize, data: usize) -> usize;
+    fn SecCertificateCopyData(cert: usize) -> usize;
+    fn SecPolicyCreateSSL(server: u8, hostname: usize) -> usize;
+    fn SecTrustCreateWithCertificates(certs: usize, policies: usize, trust: *mut usize) -> i32;
+    fn SecTrustSetVerifyDate(trust: usize, date: usize) -> i32;
+    fn SecTrustCopyCertificateChain(trust: usize) -> usize;
+    fn SecTrustEvaluateWithError(trust: usize, err: *mut usize) -> u8;
+}
+
+const CF_UTF8: u32 = 0x08000100;
+const ERR_SEC_CERTIFICATE_EXPIRED: isize = -67818;
+const ERR_SEC_HOST_NAME_MISMATCH: isize = -67602;
+const ERR_SEC_NOT_TRUSTED: isize = -67843;
+// Seconds from the Unix epoch to CFAbsoluteTime's (2001-01-01).
+const CF_EPOCH: i64 = 978307200;
+
+pub(super) fn system_cert_pool() -> Result<CertPool, Error> {
+    let mut p = CertPool::new();
+    p.system = true;
+    Ok(p)
+}
+
+pub(super) fn verify_cert(
+    c: &Certificate,
+    opts: &VerifyOptions,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    let roots: &CertPool = match &opts.roots {
+        Some(r) => {
+            if r.system {
+                let p = platform_verify(c, opts);
+                if p.is_ok() || r.certs.is_empty() {
+                    return p;
+                }
+            }
+            r
+        }
+        None => return platform_verify(c, opts),
+    };
+    verify::verify_with_pool(c, roots, opts)
+}
+
+fn cf_bytes(d: usize) -> Vec<u8> {
+    if d == 0 {
+        return Vec::new();
+    }
+    let len = unsafe { CFDataGetLength(d) };
+    if len <= 0 {
+        return Vec::new();
+    }
+    let n = len as usize;
+    let p = unsafe { CFDataGetBytePtr(d) };
+    if p.is_null() {
+        return Vec::new();
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(unsafe { *p.add(i) });
+    }
+    out
+}
+
+fn cf_string(s: usize) -> String {
+    if s == 0 {
+        return String::new();
+    }
+    let n = unsafe { CFStringGetLength(s) };
+    if n <= 0 {
+        return String::new();
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    buf.resize(4 * n as usize + 1, 0);
+    let buf_len = buf.len() as isize;
+    let mut used: isize = 0;
+    unsafe {
+        CFStringGetBytes(
+            s,
+            0,
+            n,
+            CF_UTF8,
+            b'?',
+            0,
+            buf.as_mut_ptr(),
+            buf_len,
+            &mut used as *mut isize,
+        )
+    };
+    if used < 0 {
+        return String::new();
+    }
+    buf.truncate(used as usize);
+    String::from_utf8_lossy(buf.as_slice()).into_owned()
+}
+
+// The CF objects of a verification, released at the end.
+struct CfRefs {
+    refs: Vec<usize>,
+}
+
+impl CfRefs {
+    fn keep(&mut self, r: usize) -> usize {
+        if r != 0 {
+            self.refs.push(r);
+        }
+        r
+    }
+
+    fn release(&mut self) {
+        for r in self.refs.iter() {
+            unsafe { CFRelease(*r) };
+        }
+        self.refs.clear();
+    }
+}
+
+// What Go checks itself after macOS's verifier: the host and the usages.
+fn platform_finish(
+    chain: Vec<Certificate>,
+    opts: &VerifyOptions,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    if let Some(h) = &opts.dns_name {
+        if !h.is_empty() {
+            chain[0].verify_hostname(h.as_str())?;
+        }
+    }
+    let mut usages = opts.key_usages.clone();
+    if usages.is_empty() {
+        usages.push(ExtKeyUsage::ServerAuth);
+    }
+    if !usages.contains(&ExtKeyUsage::Any)
+        && !verify::chain_allows(chain.as_slice(), usages.as_slice())
+    {
+        return Err(Error::IncompatibleUsage);
+    }
+    let mut out: Vec<Vec<Certificate>> = Vec::new();
+    out.push(chain);
+    Ok(out)
+}
+
+// Go's systemVerify for macOS: SecTrustEvaluateWithError with the SSL
+// policy for opts.dns_name, the leaf and opts.intermediates; then the
+// chain it built, checked for the host name and key usages here.
+fn platform_verify(c: &Certificate, opts: &VerifyOptions) -> Result<Vec<Vec<Certificate>>, Error> {
+    let mut cf = CfRefs { refs: Vec::new() };
+    let r = platform_verify_in(c, opts, &mut cf);
+    cf.release();
+    r
+}
+
+fn platform_verify_in(
+    c: &Certificate,
+    opts: &VerifyOptions,
+    cf: &mut CfRefs,
+) -> Result<Vec<Vec<Certificate>>, Error> {
+    let certs = cf.keep(unsafe { CFArrayCreateMutable(0, 0, 0) });
+    let mut all: Vec<&Certificate> = Vec::new();
+    all.push(c);
+    for i in opts.intermediates.certs.iter() {
+        all.push(i);
+    }
+    for x in all.iter() {
+        let data = cf.keep(unsafe { CFDataCreate(0, x.raw.as_ptr(), x.raw.len() as isize) });
+        let sc = cf.keep(unsafe { SecCertificateCreateWithData(0, data) });
+        if sc == 0 {
+            return Err(bad("invalid certificate"));
+        }
+        unsafe { CFArrayAppendValue(certs, sc) };
+    }
+    let host = match &opts.dns_name {
+        Some(h) => h.clone(),
+        None => String::new(),
+    };
+    let mut name = 0usize;
+    if !host.is_empty() {
+        name = cf.keep(unsafe {
+            CFStringCreateWithBytes(0, host.as_ptr(), host.len() as isize, CF_UTF8, 0)
+        });
+    }
+    let policy = cf.keep(unsafe { SecPolicyCreateSSL(1, name) });
+    let policies = cf.keep(unsafe { CFArrayCreateMutable(0, 0, 0) });
+    unsafe { CFArrayAppendValue(policies, policy) };
+    let mut trust = 0usize;
+    let st = unsafe { SecTrustCreateWithCertificates(certs, policies, &mut trust as *mut usize) };
+    if st != 0 {
+        return Err(Error::Platform(
+            format!("SecTrustCreateWithCertificates: OSStatus {}", st),
+        ));
+    }
+    cf.keep(trust);
+    if let Some(t) = opts.current_time {
+        let date = cf.keep(unsafe { CFDateCreate(0, (t - CF_EPOCH) as f64) });
+        unsafe { SecTrustSetVerifyDate(trust, date) };
+    }
+    let mut err = 0usize;
+    if unsafe { SecTrustEvaluateWithError(trust, &mut err as *mut usize) } != 1 {
+        if err == 0 {
+            return Err(Error::Platform(
+                "SecTrustEvaluateWithError failed".to_string(),
+            ));
+        }
+        cf.keep(err);
+        let code = unsafe { CFErrorGetCode(err) };
+        let desc = cf.keep(unsafe { CFErrorCopyDescription(err) });
+        let text = cf_string(desc);
+        if code == ERR_SEC_CERTIFICATE_EXPIRED {
+            return Err(Error::Expired(text));
+        }
+        if code == ERR_SEC_HOST_NAME_MISMATCH {
+            return Err(verify::hostname_error(c, host.as_str()));
+        }
+        if code == ERR_SEC_NOT_TRUSTED {
+            return Err(Error::UnknownAuthority {
+                hint: String::new(),
+                candidate: String::new(),
+            });
+        }
+        return Err(Error::Platform(text));
+    }
+    let chain_ref = cf.keep(unsafe { SecTrustCopyCertificateChain(trust) });
+    let mut chain: Vec<Certificate> = Vec::new();
+    let n = if chain_ref == 0 {
+        0
+    } else {
+        unsafe { CFArrayGetCount(chain_ref) }
+    };
+    for i in 0..n {
+        let d = cf.keep(unsafe { SecCertificateCopyData(CFArrayGetValueAtIndex(chain_ref, i)) });
+        if d == 0 {
+            return Err(bad("invalid certificate object"));
+        }
+        chain.push(Certificate::from_der(cf_bytes(d).as_slice())?);
+    }
+    if chain.is_empty() {
+        return Err(Error::Platform(
+            "macOS certificate verification internal error".to_string(),
+        ));
+    }
+    platform_finish(chain, opts)
+}

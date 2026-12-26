@@ -13,6 +13,8 @@
 //! # Examples
 //!
 //! ```
+//! # #[cfg(feature = "p256")]
+//! # fn main() {
 //! use crypto::p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 //!
 //! let key = SigningKey::random();
@@ -20,6 +22,9 @@
 //! let public: VerifyingKey = key.verifying_key();
 //! assert!(public.verify(b"message", &sig).is_ok());
 //! assert!(public.verify(b"massage", &sig).is_err());
+//! # }
+//! # #[cfg(not(feature = "p256"))]
+//! # fn main() {}
 //! ```
 
 use std::{
@@ -27,15 +32,23 @@ use std::{
     marker::PhantomData,
 };
 
-use hex;
 use rand::{RngCore, rngs::OsRng};
 
-use crate::{nat::Modulus, nistec_p256, nistec_p384};
+use crate::nat::Modulus;
 
 /// A point: its uncompressed SEC 1 encoding (validated).
 #[derive(Clone)]
 pub(crate) struct Point {
     enc: Vec<u8>,
+}
+
+/// Curve-specific arithmetic operations provided by a generated NIST curve module.
+pub(crate) struct CurveOps {
+    pub(crate) decode_point: fn(&[u8]) -> Option<Vec<u8>>,
+    pub(crate) base_mult: fn(&[u8]) -> Vec<u8>,
+    pub(crate) ecdh: fn(&[u8], &[u8]) -> Option<Vec<u8>>,
+    pub(crate) sign: fn(&[u8], &[u8], &[u8]) -> Option<(Vec<u8>, Vec<u8>)>,
+    pub(crate) verify: fn(&[u8], &[u8], &[u8], &[u8]) -> bool,
 }
 
 /// A curve's constants.
@@ -44,23 +57,19 @@ pub struct Curve {
     pub name: &'static str,
     n: Modulus,
     size: usize,
-    /// 0: P-256, 1: P-384.
-    kind: u8,
-}
-
-fn h(s: &str) -> Vec<u8> {
-    hex::decode(s).unwrap()
+    ops: CurveOps,
 }
 
 impl Curve {
-    /// The curve of name ("P-256" or "P-384") and order n (hex).
-    pub(crate) fn new(name: &'static str, n: &str) -> Curve {
-        let kind: u8 = if name == "P-384" { 1 } else { 0 };
+    /// The curve of name ("P-256" or "P-384"), big-endian order `n`,
+    /// coordinate size in bytes, and backend operations.
+    #[cfg(any(feature = "p256", feature = "p384"))]
+    pub(crate) fn new(name: &'static str, n: &[u8], size: usize, ops: CurveOps) -> Curve {
         Curve {
             name,
-            n: Modulus::new(h(n).as_slice()),
-            size: if kind == 1 { 48 } else { 32 },
-            kind,
+            n: Modulus::new(n),
+            size,
+            ops,
         }
     }
 
@@ -72,11 +81,7 @@ impl Curve {
     /// The point of a SEC1 encoding (uncompressed 04 || x || y, or
     /// compressed 02/03 || x), if on the curve (and not the identity).
     pub(crate) fn decode(&self, b: &[u8]) -> Option<Point> {
-        let enc = if self.kind == 1 {
-            nistec_p384::decode_point(b)?
-        } else {
-            nistec_p256::decode_point(b)?
-        };
+        let enc = (self.ops.decode_point)(b)?;
         if enc.is_empty() {
             return None;
         }
@@ -113,11 +118,7 @@ impl Curve {
 
     // k * G, uncompressed.
     fn base_mult(&self, k: &[u8]) -> Vec<u8> {
-        if self.kind == 1 {
-            nistec_p384::base_mult(k)
-        } else {
-            nistec_p256::base_mult(k)
-        }
+        (self.ops.base_mult)(k)
     }
 
     /// The public key (uncompressed) of the secret scalar k.
@@ -128,11 +129,7 @@ impl Curve {
     /// ECDH: the x-coordinate of k * peer (big-endian, the size), if not
     /// the identity.
     pub(crate) fn ecdh(&self, k: &[u8], peer: &Point) -> Option<Vec<u8>> {
-        if self.kind == 1 {
-            nistec_p384::ecdh(k, peer.enc.as_slice())
-        } else {
-            nistec_p256::ecdh(k, peer.enc.as_slice())
-        }
+        (self.ops.ecdh)(k, peer.enc.as_slice())
     }
 
     /// An ECDSA signature (r, s), big-endian, of hash by the secret scalar
@@ -141,11 +138,7 @@ impl Curve {
     pub(crate) fn sign(&self, d: &[u8], hash: &[u8]) -> (Vec<u8>, Vec<u8>) {
         loop {
             let k = self.random_scalar();
-            let r = if self.kind == 1 {
-                nistec_p384::sign(d, k.as_slice(), hash)
-            } else {
-                nistec_p256::sign(d, k.as_slice(), hash)
-            };
+            let r = (self.ops.sign)(d, k.as_slice(), hash);
             if let Some(rs) = r {
                 return rs;
             }
@@ -155,11 +148,7 @@ impl Curve {
     /// Whether (r, s) (big-endian) is the ECDSA signature of hash by the
     /// key q (FIPS 186-4 6.4.2).
     pub(crate) fn verify(&self, q: &Point, hash: &[u8], r: &[u8], s: &[u8]) -> bool {
-        if self.kind == 1 {
-            nistec_p384::verify(q.enc.as_slice(), hash, r, s)
-        } else {
-            nistec_p256::verify(q.enc.as_slice(), hash, r, s)
-        }
+        (self.ops.verify)(q.enc.as_slice(), hash, r, s)
     }
 }
 
@@ -193,12 +182,17 @@ impl Display for Error {
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "p256")]
+/// # fn main() {
 /// use crypto::p256::ecdsa::{Signature, SigningKey};
 ///
 /// let sig = SigningKey::random().sign(b"message");
 /// assert_eq!(sig.to_bytes().len(), 64);
 /// assert_eq!(&Signature::from_der(sig.to_der().as_slice()).unwrap(), &sig);
 /// assert_eq!(&Signature::from_slice(sig.to_bytes().as_slice()).unwrap(), &sig);
+/// # }
+/// # #[cfg(not(feature = "p256"))]
+/// # fn main() {}
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signature<C: CurveId> {
@@ -207,12 +201,16 @@ pub struct Signature<C: CurveId> {
     marker: PhantomData<C>,
 }
 
-// A DER INTEGER's value as the curve's size (unsigned, big-endian).
-fn fixed(v: &[u8], size: usize) -> Option<Vec<u8>> {
-    let mut b = v;
-    while !b.is_empty() && b[0] == 0 {
-        b = &b[1..];
+// A minimally encoded non-negative DER INTEGER's value as the curve's size
+// (unsigned, big-endian).
+fn fixed_der_uint(v: &[u8], size: usize) -> Option<Vec<u8>> {
+    if v.is_empty() || (v[0] & 0x80) != 0 {
+        return None;
     }
+    if v.len() > 1 && v[0] == 0 && (v[1] & 0x80) == 0 {
+        return None;
+    }
+    let b = if v.len() > 1 && v[0] == 0 { &v[1..] } else { v };
     if b.len() > size {
         return None;
     }
@@ -222,7 +220,7 @@ fn fixed(v: &[u8], size: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-// A DER length at b[i..]: the length and where the contents start.
+// A strict DER length at b[i..]: the length and where the contents start.
 fn der_len(b: &[u8], i: usize) -> Option<(usize, usize)> {
     if i >= b.len() {
         return None;
@@ -232,12 +230,15 @@ fn der_len(b: &[u8], i: usize) -> Option<(usize, usize)> {
         return Some((first, i + 1));
     }
     let n = first & 0x7f;
-    if n == 0 || n > 2 || i + 1 + n > b.len() {
+    if n == 0 || n > 2 || i + 1 + n > b.len() || b[i + 1] == 0 {
         return None;
     }
     let mut len = 0usize;
     for k in 0..n {
         len = (len << 8) | (b[i + 1 + k] as usize);
+    }
+    if len < 0x80 {
+        return None;
     }
     Some((len, i + 1 + n))
 }
@@ -250,13 +251,19 @@ impl<C: CurveId> Signature<C> {
     /// [`Error`] if `b` has the wrong length, or r or s is zero or not
     /// below the group's order.
     pub fn from_slice(b: &[u8]) -> Result<Signature<C>, Error> {
-        let size = C::curve().size();
+        let c = C::curve();
+        let size = c.size();
         if b.len() != 2 * size {
             return Err(Error);
         }
+        let r = &b[..size];
+        let s = &b[size..];
+        if !c.valid_scalar(r) || !c.valid_scalar(s) {
+            return Err(Error);
+        }
         Ok(Signature {
-            r: b[..size].to_vec(),
-            s: b[size..].to_vec(),
+            r: r.to_vec(),
+            s: s.to_vec(),
             marker: PhantomData,
         })
     }
@@ -268,7 +275,8 @@ impl<C: CurveId> Signature<C> {
     ///
     /// [`Error`] if `b` is not that DER, or r or s is out of range.
     pub fn from_der(b: &[u8]) -> Result<Signature<C>, Error> {
-        let size = C::curve().size();
+        let c = C::curve();
+        let size = c.size();
         if b.len() < 2 || b[0] != 0x30 {
             return Err(Error);
         }
@@ -283,10 +291,14 @@ impl<C: CurveId> Signature<C> {
                 return Err(Error);
             }
             let (l, s) = der_len(b, i + 1).ok_or(Error)?;
-            if s + l > b.len() || l == 0 || (b[s] & 0x80) != 0 {
+            if s + l > b.len() {
                 return Err(Error);
             }
-            ints.push(fixed(&b[s..s + l], size).ok_or(Error)?);
+            let v = fixed_der_uint(&b[s..s + l], size).ok_or(Error)?;
+            if !c.valid_scalar(v.as_slice()) {
+                return Err(Error);
+            }
+            ints.push(v);
             i = s + l;
         }
         if i != b.len() {
@@ -364,11 +376,16 @@ fn der_integer(out: &mut Vec<u8>, v: &[u8]) {
 /// The key whose scalar is 1 has the generator as its public key:
 ///
 /// ```
+/// # #[cfg(feature = "p256")]
+/// # fn main() {
 /// use crypto::p256::ecdsa::SigningKey;
 /// use hex;
 ///
 /// let key = SigningKey::from_bytes(b"\x01").unwrap();
 /// assert_eq!(hex::encode(key.verifying_key().to_sec1_bytes()), "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
+/// # }
+/// # #[cfg(not(feature = "p256"))]
+/// # fn main() {}
 /// ```
 ///
 /// # Security
@@ -380,6 +397,12 @@ fn der_integer(out: &mut Vec<u8>, v: &[u8]) {
 pub struct SigningKey<C: CurveId> {
     d: Vec<u8>,
     marker: PhantomData<C>,
+}
+
+impl<C: CurveId> Drop for SigningKey<C> {
+    fn drop(&mut self) {
+        crate::zeroize_bytes(self.d.as_mut_slice());
+    }
 }
 
 impl<C: CurveId> SigningKey<C> {
@@ -443,6 +466,9 @@ impl<C: CurveId> SigningKey<C> {
     ///
     /// [`Error`] if `hash` is empty.
     pub fn sign_prehash(&self, hash: &[u8]) -> Result<Signature<C>, Error> {
+        if hash.is_empty() {
+            return Err(Error);
+        }
         let (r, s) = C::curve().sign(self.d.as_slice(), hash);
         Ok(Signature {
             r,
@@ -457,6 +483,8 @@ impl<C: CurveId> SigningKey<C> {
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "p384")]
+/// # fn main() {
 /// use crypto::p384::ecdsa::{SigningKey, VerifyingKey};
 ///
 /// let key = SigningKey::random();
@@ -464,6 +492,9 @@ impl<C: CurveId> SigningKey<C> {
 /// assert_eq!(encoded.len(), 97); // 04 || x || y
 /// let public = VerifyingKey::from_sec1_bytes(encoded.as_slice()).unwrap();
 /// assert!(public.verify(b"msg", &key.sign(b"msg")).is_ok());
+/// # }
+/// # #[cfg(not(feature = "p384"))]
+/// # fn main() {}
 /// ```
 #[derive(Clone)]
 pub struct VerifyingKey<C: CurveId> {
@@ -524,6 +555,8 @@ impl<C: CurveId> VerifyingKey<C> {
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "p256")]
+/// # fn main() {
 /// use crypto::p256::ecdh::EphemeralSecret;
 ///
 /// let alice = EphemeralSecret::random();
@@ -532,11 +565,20 @@ impl<C: CurveId> VerifyingKey<C> {
 /// let ba = bob.diffie_hellman(&alice.public_key());
 /// assert_eq!(ab.raw_secret_bytes(), ba.raw_secret_bytes());
 /// assert_eq!(ab.raw_secret_bytes().len(), 32);
+/// # }
+/// # #[cfg(not(feature = "p256"))]
+/// # fn main() {}
 /// ```
 #[derive(Clone)]
 pub struct EphemeralSecret<C: CurveId> {
     k: Vec<u8>,
     marker: PhantomData<C>,
+}
+
+impl<C: CurveId> Drop for EphemeralSecret<C> {
+    fn drop(&mut self) {
+        crate::zeroize_bytes(self.k.as_mut_slice());
+    }
 }
 
 /// An ECDH public key: a point of the curve.
@@ -554,6 +596,12 @@ pub struct PublicKey<C: CurveId> {
 #[derive(Clone)]
 pub struct SharedSecret {
     s: Vec<u8>,
+}
+
+impl Drop for SharedSecret {
+    fn drop(&mut self) {
+        crate::zeroize_bytes(self.s.as_mut_slice());
+    }
 }
 
 impl SharedSecret {

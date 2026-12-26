@@ -1,3 +1,9 @@
+#![cfg(all(
+    feature = "aes-gcm",
+    feature = "chacha20poly1305",
+    feature = "hkdf",
+    feature = "sha2"
+))]
 // std::crypto's AES, AES-GCM, ChaCha20-Poly1305 and HKDF against FIPS 197,
 // RFC 5869 and outputs of Go's crypto (the constants at the end).
 

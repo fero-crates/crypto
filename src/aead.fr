@@ -19,6 +19,8 @@
 //! # Examples
 //!
 //! ```
+//! # #[cfg(feature = "aes-gcm")]
+//! # fn main() {
 //! use crypto::{
 //!     aead::{Aead, KeyInit, Payload},
 //!     aes_gcm::Aes256Gcm,
@@ -49,14 +51,17 @@
 //!     .unwrap();
 //! assert_eq!(pt, b"plaintext");
 //! assert!(cipher
-//!         .decrypt(
-//!             &nonce,
-//!             Payload {
-//!                 msg: ct.as_slice(),
-//!                 aad: b"other",
-//!             },
-//!         )
-//!         .is_err());
+//!     .decrypt(
+//!         &nonce,
+//!         Payload {
+//!             msg: ct.as_slice(),
+//!             aad: b"other",
+//!         },
+//!     )
+//!     .is_err());
+//! # }
+//! # #[cfg(not(feature = "aes-gcm"))]
+//! # fn main() {}
 //! ```
 
 use std::{
@@ -140,10 +145,15 @@ pub trait KeyInit: Sized {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "chacha20poly1305")]
+    /// # fn main() {
     /// use crypto::{aead::KeyInit, chacha20poly1305::ChaCha20Poly1305};
     ///
     /// assert!(ChaCha20Poly1305::new_from_slice(&[0u8; 32]).is_ok());
     /// assert!(ChaCha20Poly1305::new_from_slice(&[0u8; 16]).is_err());
+    /// # }
+    /// # #[cfg(not(feature = "chacha20poly1305"))]
+    /// # fn main() {}
     /// ```
     fn new_from_slice(key: &[u8]) -> Result<Self, InvalidLength>;
 }
@@ -154,6 +164,8 @@ pub trait KeyInit: Sized {
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "aes-gcm")]
+/// # fn main() {
 /// use crypto::{
 ///     aead::{AeadInPlace, KeyInit},
 ///     aes_gcm::Aes128Gcm,
@@ -170,6 +182,9 @@ pub trait KeyInit: Sized {
 ///     .decrypt_in_place_detached(&nonce, b"", &mut buf, tag.as_slice())
 ///     .unwrap();
 /// assert_eq!(buf, [1u8, 2, 3, 4]);
+/// # }
+/// # #[cfg(not(feature = "aes-gcm"))]
+/// # fn main() {}
 /// ```
 pub trait AeadInPlace {
     /// The nonce's length in bytes.
@@ -234,6 +249,8 @@ pub trait Aead {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "chacha20poly1305")]
+    /// # fn main() {
     /// use crypto::{
     ///     aead::{Aead, KeyInit},
     ///     chacha20poly1305::ChaCha20Poly1305,
@@ -242,6 +259,9 @@ pub trait Aead {
     /// let cipher = ChaCha20Poly1305::new_from_slice(&[9u8; 32]).unwrap();
     /// let ct = cipher.encrypt(&[0u8; 12], b"hello").unwrap();
     /// assert_eq!(ct.len(), 5 + 16);
+    /// # }
+    /// # #[cfg(not(feature = "chacha20poly1305"))]
+    /// # fn main() {}
     /// ```
     fn encrypt<'msg, 'aad, P: Into<Payload<'msg, 'aad>>>(
         &self,
@@ -261,6 +281,8 @@ pub trait Aead {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(feature = "chacha20poly1305")]
+    /// # fn main() {
     /// use crypto::{
     ///     aead::{Aead, KeyInit},
     ///     chacha20poly1305::ChaCha20Poly1305,
@@ -271,6 +293,9 @@ pub trait Aead {
     /// assert_eq!(cipher.decrypt(&[0u8; 12], ct.as_slice()).unwrap(), b"hello");
     /// ct[0] ^= 1;
     /// assert!(cipher.decrypt(&[0u8; 12], ct.as_slice()).is_err());
+    /// # }
+    /// # #[cfg(not(feature = "chacha20poly1305"))]
+    /// # fn main() {}
     /// ```
     fn decrypt<'msg, 'aad, P: Into<Payload<'msg, 'aad>>>(
         &self,

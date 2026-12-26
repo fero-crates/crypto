@@ -34,11 +34,37 @@ jobs:
           "$env:USERPROFILE\.fero\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Check formatting
-        if: runner.os != 'Windows'
         run: fero fmt --check
 
-      - name: Test
-        run: fero test --check -D warnings
+      - name: Check all targets
+        run: fero check --all-targets -D warnings
+
+      - name: Test default features
+        run: fero test
+
+      - name: Test all features
+        run: fero test --all-features
+
+      - name: Test no default features
+        run: fero test --no-default-features
+
+      - name: Test individual feature combinations
+        shell: bash
+        run: |
+          fero test --no-default-features --features sha2
+          fero test --no-default-features --features aead
+          fero test --no-default-features --features aes
+          fero test --no-default-features --features aes-gcm
+          fero test --no-default-features --features chacha20poly1305
+          fero test --no-default-features --features hmac
+          fero test --no-default-features --features hkdf
+          fero test --no-default-features --features ec
+          fero test --no-default-features --features p256
+          fero test --no-default-features --features p384
+          fero test --no-default-features --features x25519
+          fero test --no-default-features --features ed25519
+          fero test --no-default-features --features rsa
+          fero test --no-default-features --features x509
 
       - name: Check docs
         run: fero doc --no-deps -D warnings

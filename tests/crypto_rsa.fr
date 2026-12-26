@@ -1,3 +1,4 @@
+#![cfg(all(feature = "rsa", feature = "sha1", feature = "sha2"))]
 // crypto::rsa against signatures made by Go's crypto/rsa (the
 // constants at the end): PKCS#1 v1.5 and PSS, SHA-1 and SHA-2, 2048 and
 // 3072-bit keys.
